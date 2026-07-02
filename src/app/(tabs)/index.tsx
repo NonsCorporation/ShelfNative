@@ -78,13 +78,21 @@ const TYPE_OPTIONS: { value: 'all' | MediaType; label: string }[] = [
   { value: 'series', label: 'Series' },
 ];
 
-const STATUS_OPTIONS: { value: 'all' | ShelfStatus; label: string }[] = [
-  { value: 'all', label: 'All' },
+// Excludes "all", which nons-library's shelfNav renders separately with an
+// icon instead of a status dot.
+const STATUS_OPTIONS: { value: ShelfStatus; label: string }[] = [
   { value: 'wishlist', label: 'Want to' },
   { value: 'active', label: 'In progress' },
   { value: 'done', label: 'Done' },
   { value: 'dnf', label: 'Dropped' },
 ];
+
+// Matches nons-library's shelfNav icons (Library.tsx:412-419): "all" gets a
+// stack/layers icon, collections get a folder icon — everything else gets a
+// status-colored dot instead.
+const ALL_SHELVES_ICON = { ios: 'square.stack' as const, android: 'layers' as const, web: 'layers' as const };
+const RATED_ICON = { ios: 'star' as const, android: 'star' as const, web: 'star' as const };
+const FOLDER_ICON = { ios: 'folder' as const, android: 'folder' as const, web: 'folder' as const };
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'added', label: 'Recently added' },
@@ -134,13 +142,46 @@ function compareItems(a: ShelfItem, b: ShelfItem, key: SortKey, ratings: Map<num
   }
 }
 
-function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+// Bordered pill matching nons-library's mobile shelf/collection chips
+// (Library.tsx:528-576): transparent + muted text when unselected, filled +
+// full text color when selected, with an optional leading dot/icon and a
+// muted trailing count (used by collection chips).
+function Chip({
+  label,
+  count,
+  selected,
+  onPress,
+  leading,
+}: {
+  label: string;
+  count?: number;
+  selected: boolean;
+  onPress: () => void;
+  leading?: ReactNode;
+}) {
   const theme = useTheme();
   return (
     <Pressable
       onPress={onPress}
-      style={[styles.chip, { backgroundColor: selected ? theme.text : theme.backgroundElement }]}>
-      <Text style={[styles.chipText, { color: selected ? theme.background : theme.text }]}>{label}</Text>
+      style={[
+        styles.chip,
+        {
+          backgroundColor: selected ? theme.backgroundSelected : 'transparent',
+          borderColor: selected ? theme.backgroundSelected : theme.backgroundElement,
+        },
+      ]}>
+      {leading}
+      <Text
+        numberOfLines={1}
+        style={[
+          styles.chipText,
+          { color: selected ? theme.text : theme.textSecondary, fontWeight: selected ? '700' : '500' },
+        ]}>
+        {label}
+      </Text>
+      {typeof count === 'number' && (
+        <Text style={[styles.chipCount, { color: theme.textSecondary }]}>{count}</Text>
+      )}
     </Pressable>
   );
 }
@@ -347,26 +388,54 @@ export default function LibraryScreen() {
               </FilterRow>
 
               <FilterRow label="Shelf">
+                <Chip
+                  label="All"
+                  selected={statusFilter === 'all'}
+                  onPress={() => setStatusFilter('all')}
+                  leading={
+                    <SymbolView
+                      name={ALL_SHELVES_ICON}
+                      tintColor={statusFilter === 'all' ? theme.text : theme.textSecondary}
+                      size={13}
+                    />
+                  }
+                />
                 {STATUS_OPTIONS.map((opt) => (
                   <Chip
                     key={opt.value}
                     label={opt.label}
                     selected={statusFilter === opt.value}
                     onPress={() => setStatusFilter(opt.value)}
+                    leading={<View style={[styles.statusDot, { backgroundColor: STATUS_COLOR[opt.value] }]} />}
                   />
                 ))}
-                <Chip label="Rated" selected={ratedOnly} onPress={() => setRatedOnly((v) => !v)} />
+                <Chip
+                  label="Rated"
+                  selected={ratedOnly}
+                  onPress={() => setRatedOnly((v) => !v)}
+                  leading={
+                    <SymbolView name={RATED_ICON} tintColor={ratedOnly ? theme.text : theme.textSecondary} size={13} />
+                  }
+                />
               </FilterRow>
 
               {collections.length > 0 && (
-                <FilterRow label="Collection">
+                <FilterRow label="Collections">
                   <Chip label="All" selected={collectionId === null} onPress={() => setCollectionId(null)} />
                   {collections.map((c) => (
                     <Chip
                       key={c.id}
-                      label={`${c.name} (${c.count})`}
+                      label={c.name}
+                      count={c.count}
                       selected={collectionId === c.id}
                       onPress={() => setCollectionId(c.id)}
+                      leading={
+                        <SymbolView
+                          name={FOLDER_ICON}
+                          tintColor={collectionId === c.id ? theme.text : theme.textSecondary}
+                          size={13}
+                        />
+                      }
                     />
                   ))}
                 </FilterRow>
@@ -534,13 +603,25 @@ const styles = StyleSheet.create({
     paddingRight: Spacing.three,
   },
   chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
     borderRadius: Spacing.four,
+    borderWidth: 1,
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.one + 2,
   },
   chipText: {
     fontSize: 13,
-    fontWeight: '600',
+  },
+  chipCount: {
+    fontSize: 11,
+    opacity: 0.7,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
   },
   sortRow: {
     flexDirection: 'row',
