@@ -22,9 +22,8 @@ import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/contexts/auth-context';
 import { useTheme } from '@/hooks/use-theme';
 import { libraryFetch } from '@/lib/api';
+import { creatorLine, MediaType, NONS_PRIMARY, ShelfStatus, STATUS_COLOR, statusLabel, TYPE_SYMBOL } from '@/lib/media';
 
-type MediaType = 'book' | 'movie' | 'series';
-type ShelfStatus = 'wishlist' | 'active' | 'done' | 'dnf';
 type SortKey = 'added' | 'rating' | 'title' | 'year' | 'finished';
 type SortDir = 'asc' | 'desc';
 
@@ -79,28 +78,6 @@ interface ReadDatesInfo {
   finishedAt: number;
 }
 
-// Matches nons-library's STATUS_COLOR (src/lib/shelf.ts) so a status reads the
-// same color on web and here.
-const STATUS_COLOR: Record<ShelfStatus, string> = {
-  wishlist: '#6768ab',
-  active: '#f5a623',
-  done: '#3ec98a',
-  dnf: '#647da3',
-};
-
-// nons-library's --color-nonsprimary (globals.css) — used for star ratings
-// (StarsSelector.tsx renders filled stars in this color).
-const NONS_PRIMARY = '#6768ab';
-
-// Same per-platform symbol name per media type (book/movie/series), used for
-// the corner badge on each cover. Android/web names verified against the
-// installed expo-symbols Material catalog; iOS uses the standard SF Symbols.
-const TYPE_SYMBOL: Record<MediaType, { ios: 'book.closed' | 'film' | 'tv'; android: 'menu_book' | 'movie' | 'tv'; web: 'menu_book' | 'movie' | 'tv' }> = {
-  book: { ios: 'book.closed', android: 'menu_book', web: 'menu_book' },
-  movie: { ios: 'film', android: 'movie', web: 'movie' },
-  series: { ios: 'tv', android: 'tv', web: 'tv' },
-};
-
 // Excludes "all", which nons-library's shelfNav renders separately with an
 // icon instead of a status dot.
 const STATUS_OPTIONS: { value: ShelfStatus; label: string }[] = [
@@ -142,36 +119,11 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'finished', label: 'Finished' },
 ];
 
-// Mirrors nons-library's status labels (src/lib/shelf.ts statusLabel), split
-// by media type since "reading" only makes sense for books — movies/series
-// get "watching" instead.
-function statusLabel(status: ShelfStatus, type: MediaType): string {
-  const isBook = type === 'book';
-  switch (status) {
-    case 'wishlist':
-      return isBook ? 'Want to read' : 'Want to watch';
-    case 'active':
-      return isBook ? 'Reading' : 'Watching';
-    case 'done':
-      return isBook ? 'Read' : 'Watched';
-    case 'dnf':
-      return 'Did not finish';
-  }
-}
-
 // Mirrors nons-library's shortDate (MediaCard.tsx), adapted for unix-seconds
 // timestamps (what /api/activity/read-dates returns) rather than an ISO string.
 function shortDate(unixSeconds: number): string {
   const d = new Date(unixSeconds * 1000);
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-}
-
-// Books credit an author, movies/series a director — nons-library's Media
-// model carries both fields but only one is ever populated per type.
-function creatorLine(media: Media): string | null {
-  const creator = media.type === 'book' ? media.author : media.director;
-  const parts = [creator, media.year ? String(media.year) : null].filter(Boolean);
-  return parts.length ? parts.join(' · ') : null;
 }
 
 function compareItems(a: ShelfItem, b: ShelfItem, key: SortKey, ratings: Map<number, RatingInfo>): number {
@@ -796,49 +748,57 @@ export default function LibraryScreen() {
           }
           renderItem={({ item }) =>
             view === 'list' ? (
-              <ListCard
-                item={item}
-                rating={ratings.get(item.media_id)}
-                progress={progressMap.get(item.media_id)}
-                dates={finishedDatesMap.get(item.media_id)}
-              />
-            ) : (
-              <ThemedView type="backgroundElement" style={[styles.card, { width: cardWidth }]}>
-                <View style={styles.coverWrap}>
-                  <Image
-                    source={item.media.cover_url ? { uri: item.media.cover_url } : undefined}
-                    style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}
-                    contentFit="cover"
+              <Link href={{ pathname: '/media/[id]', params: { id: String(item.media_id) } }} asChild>
+                <Pressable>
+                  <ListCard
+                    item={item}
+                    rating={ratings.get(item.media_id)}
+                    progress={progressMap.get(item.media_id)}
+                    dates={finishedDatesMap.get(item.media_id)}
                   />
+                </Pressable>
+              </Link>
+            ) : (
+              <Link href={{ pathname: '/media/[id]', params: { id: String(item.media_id) } }} asChild>
+                <Pressable style={{ width: cardWidth }}>
+                  <ThemedView type="backgroundElement" style={styles.card}>
+                    <View style={styles.coverWrap}>
+                      <Image
+                        source={item.media.cover_url ? { uri: item.media.cover_url } : undefined}
+                        style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}
+                        contentFit="cover"
+                      />
 
-                  {/* Status (top-left), e.g. "Want to read" / "Watching". */}
-                  <View style={[styles.statusBadge, { backgroundColor: `${STATUS_COLOR[item.status]}d0` }]}>
-                    <Text style={styles.statusBadgeText}>{statusLabel(item.status, item.media.type)}</Text>
-                  </View>
+                      {/* Status (top-left), e.g. "Want to read" / "Watching". */}
+                      <View style={[styles.statusBadge, { backgroundColor: `${STATUS_COLOR[item.status]}d0` }]}>
+                        <Text style={styles.statusBadgeText}>{statusLabel(item.status, item.media.type)}</Text>
+                      </View>
 
-                  {/* Media type (top-right). */}
-                  <View style={styles.typeBadge}>
-                    <SymbolView name={TYPE_SYMBOL[item.media.type]} tintColor="#ffffff" size={14} />
-                  </View>
+                      {/* Media type (top-right). */}
+                      <View style={styles.typeBadge}>
+                        <SymbolView name={TYPE_SYMBOL[item.media.type]} tintColor="#ffffff" size={14} />
+                      </View>
 
-                  {item.media.year ? (
-                    <View style={styles.yearBadge}>
-                      <Text style={styles.yearBadgeText}>{item.media.year}</Text>
+                      {item.media.year ? (
+                        <View style={styles.yearBadge}>
+                          <Text style={styles.yearBadgeText}>{item.media.year}</Text>
+                        </View>
+                      ) : null}
                     </View>
-                  ) : null}
-                </View>
 
-                <View style={styles.cardBody}>
-                  <ThemedText type="smallBold" numberOfLines={2} style={styles.cardTitle}>
-                    {item.media.title}
-                  </ThemedText>
-                  {creatorLine(item.media) && (
-                    <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                      {creatorLine(item.media)}
-                    </ThemedText>
-                  )}
-                </View>
-              </ThemedView>
+                    <View style={styles.cardBody}>
+                      <ThemedText type="smallBold" numberOfLines={2} style={styles.cardTitle}>
+                        {item.media.title}
+                      </ThemedText>
+                      {creatorLine(item.media) && (
+                        <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                          {creatorLine(item.media)}
+                        </ThemedText>
+                      )}
+                    </View>
+                  </ThemedView>
+                </Pressable>
+              </Link>
             )
           }
         />
