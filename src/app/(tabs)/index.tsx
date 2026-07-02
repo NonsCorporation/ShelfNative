@@ -88,6 +88,10 @@ const STATUS_COLOR: Record<ShelfStatus, string> = {
   dnf: '#647da3',
 };
 
+// nons-library's --color-nonsprimary (globals.css) — used for star ratings
+// (StarsSelector.tsx renders filled stars in this color).
+const NONS_PRIMARY = '#6768ab';
+
 // Same per-platform symbol name per media type (book/movie/series), used for
 // the corner badge on each cover. Android/web names verified against the
 // installed expo-symbols Material catalog; iOS uses the standard SF Symbols.
@@ -114,6 +118,11 @@ const FOLDER_ICON = { ios: 'folder' as const, android: 'folder' as const, web: '
 // Matches nons-library's hasRating/hasReview toggle icons (IoStar, IoChatbubbleOutline).
 const RATED_ICON = { ios: 'star' as const, android: 'star' as const, web: 'star' as const };
 const REVIEWED_ICON = { ios: 'bubble.left' as const, android: 'chat_bubble' as const, web: 'chat_bubble' as const };
+// Filled star for the rating badges themselves. expo-symbols has no
+// separate fill/weight toggle on Android — "star" turned out to be the
+// outline glyph there too, so "star_rate" (the classic solid Material
+// rating-star icon, a distinct codepoint) is used instead of "star".
+const RATING_STAR_ICON = { ios: 'star.fill' as const, android: 'star_rate' as const, web: 'star_rate' as const };
 
 // Sort control icons, matching nons-library's sort button + BsSortUp/BsSortDown.
 const CHEVRON_DOWN_ICON = { ios: 'chevron.down' as const, android: 'expand_more' as const, web: 'expand_more' as const };
@@ -269,23 +278,33 @@ function ListCard({
   const theme = useTheme();
   const rated = (rating?.value ?? 0) > 0;
   const reviewed = !!rating?.review?.trim();
+  // Once finished, the rating sits inline with the started–ended dates
+  // instead of in the separate right-hand indicator column, to avoid
+  // showing it twice.
+  const hasDoneDates = item.status === 'done' && !!dates?.finishedAt;
 
   return (
     <ThemedView type="backgroundElement" style={styles.listCard}>
-      <Image
-        source={item.media.cover_url ? { uri: item.media.cover_url } : undefined}
-        style={[styles.listCover, { backgroundColor: theme.backgroundSelected }]}
-        contentFit="cover"
-      />
-      <View style={styles.listCardBody}>
-        <View style={styles.listCardMetaRow}>
-          <SymbolView name={TYPE_SYMBOL[item.media.type]} tintColor={theme.textSecondary} size={12} />
-          <Text style={[styles.listCardMetaText, { color: theme.textSecondary }]}>{item.media.year ?? '—'}</Text>
-          <View style={[styles.listStatusPill, { backgroundColor: `${STATUS_COLOR[item.status]}22` }]}>
-            <Text style={[styles.listStatusPillText, { color: STATUS_COLOR[item.status] }]}>
-              {statusLabel(item.status, item.media.type)}
-            </Text>
+      <View style={styles.listCoverWrap}>
+        <Image
+          source={item.media.cover_url ? { uri: item.media.cover_url } : undefined}
+          style={[styles.listCover, { backgroundColor: theme.backgroundSelected }]}
+          contentFit="cover"
+        />
+        <View style={styles.listCoverTypeBadge}>
+          <SymbolView name={TYPE_SYMBOL[item.media.type]} tintColor="#ffffff" size={11} />
+        </View>
+        {item.media.year ? (
+          <View style={styles.listCoverYearBadge}>
+            <Text style={styles.listCoverYearBadgeText}>{item.media.year}</Text>
           </View>
+        ) : null}
+      </View>
+      <View style={styles.listCardBody}>
+        <View style={[styles.listStatusPill, { backgroundColor: `${STATUS_COLOR[item.status]}22` }]}>
+          <Text style={[styles.listStatusPillText, { color: STATUS_COLOR[item.status] }]}>
+            {statusLabel(item.status, item.media.type)}
+          </Text>
         </View>
         <ThemedText type="smallBold" numberOfLines={1} style={styles.listCardTitle}>
           {item.media.title}
@@ -317,21 +336,29 @@ function ListCard({
           </View>
         )}
 
-        {/* Started–ended dates for finished items. */}
-        {item.status === 'done' && !!dates?.finishedAt && (
-          <ThemedText type="small" themeColor="textSecondary" style={styles.datesText}>
-            {dates.startedAt
-              ? `${shortDate(dates.startedAt)} – ${shortDate(dates.finishedAt)}`
-              : `Finished ${shortDate(dates.finishedAt)}`}
-          </ThemedText>
+        {/* Started–ended dates for finished items, with the rating inline. */}
+        {hasDoneDates && (
+          <View style={styles.doneRow}>
+            <ThemedText type="small" themeColor="textSecondary" style={styles.datesText}>
+              {dates!.startedAt
+                ? `${shortDate(dates!.startedAt)} – ${shortDate(dates!.finishedAt)}`
+                : `Finished ${shortDate(dates!.finishedAt)}`}
+            </ThemedText>
+            {rated && (
+              <View style={styles.listRatingBadge}>
+                <SymbolView name={RATING_STAR_ICON} tintColor={NONS_PRIMARY} size={12} />
+                <Text style={[styles.listRatingText, { color: 'rgba(255,255,255,0.85)' }]}>{(rating!.value / 2).toFixed(1)}</Text>
+              </View>
+            )}
+          </View>
         )}
       </View>
-      {(rated || reviewed) && (
+      {(reviewed || (rated && !hasDoneDates)) && (
         <View style={styles.listCardIndicators}>
-          {rated && (
+          {rated && !hasDoneDates && (
             <View style={styles.listRatingBadge}>
-              <SymbolView name={RATED_ICON} tintColor={theme.text} size={12} />
-              <Text style={[styles.listRatingText, { color: theme.text }]}>{(rating!.value / 2).toFixed(1)}</Text>
+              <SymbolView name={RATING_STAR_ICON} tintColor={NONS_PRIMARY} size={12} />
+              <Text style={[styles.listRatingText, { color: 'rgba(255,255,255,0.85)' }]}>{(rating!.value / 2).toFixed(1)}</Text>
             </View>
           )}
           {reviewed && <SymbolView name={REVIEWED_ICON} tintColor={theme.textSecondary} size={14} />}
@@ -1076,10 +1103,43 @@ const styles = StyleSheet.create({
     alignItems: 'stretch',
     gap: Spacing.three,
     overflow: 'hidden',
+    height: 156,
     marginBottom: Spacing.three,
   },
+  listCoverWrap: {
+    // ~2:3 book/movie-poster ratio against the card's fixed 156 height —
+    // 68 read as too thin/stretched once the card got taller.
+    width: 104,
+    position: 'relative',
+  },
   listCover: {
-    width: 68,
+    width: '100%',
+    height: '100%',
+  },
+  listCoverTypeBadge: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  listCoverYearBadge: {
+    position: 'absolute',
+    bottom: 4,
+    right: 4,
+    borderRadius: Spacing.four,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+  },
+  listCoverYearBadgeText: {
+    color: 'rgba(255,255,255,0.9)',
+    fontSize: 9,
+    fontWeight: '600',
   },
   listCardBody: {
     flex: 1,
@@ -1091,19 +1151,18 @@ const styles = StyleSheet.create({
   listCardDescription: {
     lineHeight: 17,
   },
-  listCardMetaRow: {
+  doneRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.one,
-  },
-  listCardMetaText: {
-    fontSize: 11,
+    justifyContent: 'space-between',
+    marginTop: 'auto',
+    paddingTop: Spacing.one,
   },
   listStatusPill: {
+    alignSelf: 'flex-start',
     borderRadius: Spacing.four,
     paddingHorizontal: Spacing.one + 2,
     paddingVertical: 1,
-    marginLeft: 2,
   },
   listStatusPillText: {
     fontSize: 10,

@@ -1,0 +1,119 @@
+import type { BottomTabBarProps } from 'expo-router/build/react-navigation/bottom-tabs/types';
+import { SymbolView, type SymbolViewProps } from 'expo-symbols';
+import { Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { Spacing } from '@/constants/theme';
+
+// Ported from nons-library's mobile bottom nav (components/layout/Header.tsx
+// ~L235-380): a floating pill, centered and inset from the bottom, rather
+// than a full-width docked bar. Colors below are pulled straight from
+// globals.css since they're translucent overlays (--bg at ~92%, --border-
+// subtle, --surface) that don't map onto shelf-native's five-token theme.
+const PILL_COLORS = {
+  light: {
+    bg: 'rgba(244,244,244,0.92)', // --bg (nonslightbg) at ~92%
+    border: 'rgba(0,0,0,0.05)', // --border-subtle
+    activeBg: 'rgba(0,0,0,0.035)', // --surface
+    activeBorder: 'rgba(0,0,0,0.08)',
+    text: '#1a1a1a', // --text
+    textMuted: '#6e6e6e', // --text-muted
+  },
+  dark: {
+    bg: 'rgba(13,13,14,0.92)', // --bg (nonsdarkbg) at ~92%
+    border: 'rgba(255,255,255,0.06)', // --border-subtle
+    activeBg: 'rgba(255,255,255,0.04)', // --surface
+    activeBorder: 'rgba(255,255,255,0.08)',
+    text: '#f5f5f5', // --text
+    textMuted: '#9b9b9b', // --text-muted
+  },
+};
+
+// route.name -> label + icon, in the fixed visual order nons-library uses
+// (Home, Discover, Library, Profile) — independent of file/registration
+// order, same trick as nons-native's own tab bar (state.routes.findIndex).
+const TAB_ORDER: { name: string; label: string; icon: SymbolViewProps['name'] }[] = [
+  { name: 'home', label: 'Home', icon: { ios: 'house', android: 'home', web: 'home' } },
+  { name: 'discover', label: 'Discover', icon: { ios: 'safari', android: 'explore', web: 'explore' } },
+  { name: 'index', label: 'Library', icon: { ios: 'books.vertical', android: 'collections_bookmark', web: 'collections_bookmark' } },
+  { name: 'user', label: 'Profile', icon: { ios: 'person.circle', android: 'account_circle', web: 'account_circle' } },
+];
+
+export function CustomTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
+  const insets = useSafeAreaInsets();
+  const scheme = useColorScheme();
+  const colors = PILL_COLORS[scheme === 'dark' ? 'dark' : 'light'];
+
+  return (
+    <View
+      pointerEvents="box-none"
+      style={[styles.wrap, { bottom: Math.max(insets.bottom, Spacing.two) + Spacing.two }]}>
+      <View style={[styles.pill, { backgroundColor: colors.bg, borderColor: colors.border }]}>
+        {TAB_ORDER.map((tab) => {
+          const routeIndex = state.routes.findIndex((r) => r.name === tab.name);
+          if (routeIndex === -1) return null;
+          const route = state.routes[routeIndex];
+          const focused = state.index === routeIndex;
+          const options = descriptors[route.key]?.options;
+          const label = typeof options?.title === 'string' ? options.title : tab.label;
+
+          function onPress() {
+            const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+            if (!focused && !event.defaultPrevented) {
+              navigation.navigate(route.name);
+            }
+          }
+
+          return (
+            <Pressable
+              key={route.key}
+              onPress={onPress}
+              style={[
+                styles.tabButton,
+                focused && { backgroundColor: colors.activeBg, borderColor: colors.activeBorder },
+              ]}>
+              <SymbolView name={tab.icon} tintColor={focused ? colors.text : colors.textMuted} size={22} />
+              <Text style={[styles.tabLabel, { color: focused ? colors.text : colors.textMuted }]}>{label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two + 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.25,
+    shadowRadius: 20,
+    elevation: 12,
+  },
+  tabButton: {
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: Spacing.four,
+    borderWidth: 1,
+    borderColor: 'transparent',
+    paddingHorizontal: Spacing.three - 2,
+    paddingVertical: Spacing.one + 2,
+  },
+  tabLabel: {
+    fontSize: 10,
+    fontWeight: '500',
+  },
+});

@@ -7,20 +7,23 @@ import '@/global.css';
 
 import { Platform } from 'react-native';
 
+// Matches nons-library's actual palette (globals.css --bg/--text/--text-muted/
+// --container/--container-2), so shelf-native's cards and backgrounds read as
+// the same product rather than an invented set of greys.
 export const Colors = {
   light: {
-    text: '#000000',
-    background: '#ffffff',
-    backgroundElement: '#F0F0F3',
-    backgroundSelected: '#E0E1E6',
-    textSecondary: '#60646C',
+    text: '#1a1a1a', // --text
+    background: '#f4f4f4', // --bg (nonslightbg)
+    backgroundElement: '#ffffff', // --container (nonslightcontainer) — card bg
+    backgroundSelected: '#f3f3f6', // --container-2
+    textSecondary: '#6e6e6e', // --text-muted (nonslightgray)
   },
   dark: {
-    text: '#ffffff',
-    background: '#000000',
-    backgroundElement: '#212225',
-    backgroundSelected: '#2E3135',
-    textSecondary: '#B0B4BA',
+    text: '#f5f5f5', // --text (nonswhitetext)
+    background: '#0d0d0e', // --bg (nonsdarkbg)
+    backgroundElement: '#1c1c1f', // --container (nonscontainerbg) — card bg
+    backgroundSelected: '#252528', // --container-2 (nonscontainer2bg)
+    textSecondary: '#9b9b9b', // --text-muted
   },
 } as const;
 

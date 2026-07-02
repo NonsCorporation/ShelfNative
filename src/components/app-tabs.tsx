@@ -1,26 +1,18 @@
-import { NativeTabs } from 'expo-router/unstable-native-tabs';
-import { useColorScheme } from 'react-native';
+import { Tabs } from 'expo-router';
 
-import { Colors } from '@/constants/theme';
+import { CustomTabBar } from '@/components/custom-tab-bar';
 
+// A floating pill nav (see custom-tab-bar.tsx) rather than an OS-styled tab
+// bar, matching nons-library's own mobile nav — expo-router/unstable-native-
+// tabs can't produce that look, so this uses plain Tabs with a fully custom
+// tabBar instead.
 export default function AppTabs() {
-  const scheme = useColorScheme();
-  const colors = Colors[scheme === 'unspecified' ? 'light' : scheme];
-
   return (
-    <NativeTabs
-      backgroundColor={colors.background}
-      indicatorColor={colors.backgroundElement}
-      labelStyle={{ selected: { color: colors.text } }}>
-      <NativeTabs.Trigger name="index">
-        <NativeTabs.Trigger.Label>Library</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf="books.vertical" md="collections_bookmark" />
-      </NativeTabs.Trigger>
-
-      <NativeTabs.Trigger name="user">
-        <NativeTabs.Trigger.Label>Profile</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf="person.circle" md="account_circle" />
-      </NativeTabs.Trigger>
-    </NativeTabs>
+    <Tabs tabBar={(props) => <CustomTabBar {...props} />} screenOptions={{ headerShown: false }}>
+      <Tabs.Screen name="home" options={{ title: 'Home' }} />
+      <Tabs.Screen name="discover" options={{ title: 'Discover' }} />
+      <Tabs.Screen name="index" options={{ title: 'Library' }} />
+      <Tabs.Screen name="user" options={{ title: 'Profile' }} />
+    </Tabs>
   );
 }
