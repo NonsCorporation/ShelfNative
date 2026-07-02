@@ -2,7 +2,17 @@ import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
-import { Image as RNImage, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import {
+  Image as RNImage,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
@@ -10,9 +20,54 @@ import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { libraryFetch } from '@/lib/api';
-import { creatorLine, MediaType, ShelfStatus, STATUS_COLOR, statusLabel, TYPE_SYMBOL } from '@/lib/media';
+import { creatorLine, MediaType, NONS_PRIMARY, ShelfStatus, STATUS_COLOR, TYPE_SYMBOL } from '@/lib/media';
 
 const BACK_ICON = { ios: 'chevron.left' as const, android: 'arrow_back' as const, web: 'arrow_back' as const };
+const CHEVRON_DOWN_ICON = { ios: 'chevron.down' as const, android: 'expand_more' as const, web: 'expand_more' as const };
+const ADD_ICON = { ios: 'plus' as const, android: 'add' as const, web: 'add' as const };
+const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 'check' as const };
+const CLOSE_ICON = { ios: 'xmark' as const, android: 'close' as const, web: 'close' as const };
+// Matches nons-library's ShelfStatusBar "update progress" button (IoTrendingUpOutline).
+const PROGRESS_ICON = { ios: 'chart.line.uptrend.xyaxis' as const, android: 'trending_up' as const, web: 'trending_up' as const };
+
+const STATUS_ORDER: ShelfStatus[] = ['wishlist', 'active', 'done', 'dnf'];
+
+// Matches nons-library's ShelfStatusBar.tsx local statusOptions labels — a
+// slightly different, more "actionable" wording ("Already read") than the
+// compact statusLabel() used on library cards ("Read").
+function shelfOptionLabel(status: ShelfStatus, isBook: boolean): string {
+  switch (status) {
+    case 'wishlist':
+      return isBook ? 'Want to read' : 'Want to watch';
+    case 'active':
+      return isBook ? 'Reading' : 'Watching';
+    case 'done':
+      return isBook ? 'Already read' : 'Already watched';
+    case 'dnf':
+      return 'Did not finish';
+  }
+}
+
+interface Collection {
+  id: number;
+  name: string;
+  count: number;
+}
+
+// Series episodes from GET /api/media/:id/episodes (grouped by season) —
+// mirrors nons-library's ProgressModal.tsx EpisodesResponse, minus the
+// per-episode title/overview/still_url fields (no info-popover in this pass).
+interface Episode {
+  id: number;
+  season: number;
+  number: number;
+}
+interface EpisodesResponse {
+  seasons: { season: number; episodes: Episode[] }[];
+  watched: Record<string, number>;
+  watched_count: number;
+  total: number;
+}
 
 // Full nons-library-server Media shape (media_model.Media) — only the fields
 // this "main details" pass actually renders are used, the rest just pass
@@ -32,8 +87,8 @@ interface MediaDetail {
 }
 
 // Mirrors nons-library's MediaOne.tsx "at a glance" section (cover, title,
-// byline, genre chips, synopsis) — main details only for this first pass, no
-// reviews/comments/episodes/editions yet.
+// byline, genre chips, synopsis) plus ShelfStatusBar.tsx (status + collection
+// management) — no reviews/comments/episodes/editions yet.
 export default function MediaDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
@@ -46,6 +101,24 @@ export default function MediaDetailScreen() {
   // getSize before render so the box is right from the start instead of
   // jumping once the image loads. Falls back to 2:3 until then / on error.
   const [coverRatio, setCoverRatio] = useState(2 / 3);
+
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const [itemCollectionIds, setItemCollectionIds] = useState<number[]>([]);
+  const [creatingCollection, setCreatingCollection] = useState(false);
+  const [newCollectionName, setNewCollectionName] = useState('');
+  // Enriches the "Reading"/"Watching" label with the latest progress, same as
+  // ShelfStatusBar — only fetched once the item is actually active.
+  const [progressLabel, setProgressLabel] = useState<string | null>(null);
+  const [latestPage, setLatestPage] = useState(0);
+
+  // "Update progress" modal — mirrors nons-library's ProgressModal.tsx (page
+  // input for books, an episode watched-grid for series).
+  const [progressModalOpen, setProgressModalOpen] = useState(false);
+  const [pageInput, setPageInput] = useState('');
+  const [savingProgress, setSavingProgress] = useState(false);
+  const [episodesData, setEpisodesData] = useState<EpisodesResponse | null>(null);
+  const [episodesLoading, setEpisodesLoading] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -87,6 +160,193 @@ export default function MediaDetailScreen() {
       cancelled = true;
     };
   }, [media?.cover_url]);
+
+  // The user's collections + which ones already contain this item — fetched
+  // once the item itself is known, not lazily on sheet-open like the web
+  // popover (simpler, and this screen has no other reason to avoid the call).
+  useEffect(() => {
+    if (!media) return;
+    let cancelled = false;
+    (async () => {
+      const [collectionsRes, itemColsRes] = await Promise.all([
+        libraryFetch('/api/collections'),
+        libraryFetch(`/api/shelf/${media.id}/collections`),
+      ]);
+      if (cancelled) return;
+      if (collectionsRes.ok) {
+        const data = await collectionsRes.json();
+        setCollections(data.collections ?? []);
+      }
+      if (itemColsRes.ok) {
+        const data = await itemColsRes.json();
+        setItemCollectionIds(data.collection_ids ?? []);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [media]);
+
+  // Same page-count / episode-count enrichment as the library list's progress
+  // bar, just condensed into the status label instead of a bar + percentage.
+  useEffect(() => {
+    // Not calling setProgressLabel(null) here to reset it when status moves
+    // away from "active": that'd be a direct setState in the effect body.
+    // Instead the display below only reads progressLabel while active, so a
+    // stale value from a previous "active" spell never leaks through.
+    if (!media || shelfStatus !== 'active') return;
+    let cancelled = false;
+    (async () => {
+      try {
+        if (media.type === 'book') {
+          const res = await libraryFetch(`/api/activity/progress?media_id=${media.id}`);
+          if (!res.ok || cancelled) return;
+          const data = await res.json();
+          const page = data.items?.[0]?.page ?? 0;
+          if (!page || cancelled) return;
+          setLatestPage(page);
+          const total = media.pages ?? 0;
+          setProgressLabel(total > 0 ? `page ${page}/${total}` : `page ${page}`);
+        } else if (media.type === 'series') {
+          const res = await libraryFetch(`/api/media/${media.id}/episodes`);
+          if (!res.ok || cancelled) return;
+          const data = await res.json();
+          const watched = data.watched_count ?? 0;
+          if (!watched || cancelled) return;
+          const total = data.total ?? 0;
+          setProgressLabel(total > 0 ? `ep ${watched}/${total}` : `ep ${watched}`);
+        }
+      } catch {
+        // no progress logged yet — leave the label plain
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [media, shelfStatus]);
+
+  const changeStatus = useCallback(
+    async (status: ShelfStatus) => {
+      if (!media) return;
+      setShelfStatus(status);
+      setSheetOpen(false);
+      try {
+        await libraryFetch(`/api/shelf/${media.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status }),
+        });
+      } catch {
+        // best-effort — a refresh of this screen will show the true state
+      }
+    },
+    [media]
+  );
+
+  const toggleCollection = useCallback(
+    async (collectionId: number) => {
+      if (!media) return;
+      const next = itemCollectionIds.includes(collectionId)
+        ? itemCollectionIds.filter((cid) => cid !== collectionId)
+        : [...itemCollectionIds, collectionId];
+      setItemCollectionIds(next);
+      try {
+        await libraryFetch(`/api/shelf/${media.id}/collections`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ collection_ids: next }),
+        });
+      } catch {
+        // best-effort
+      }
+    },
+    [media, itemCollectionIds]
+  );
+
+  const createCollection = useCallback(async () => {
+    const name = newCollectionName.trim();
+    if (!name || !media) return;
+    try {
+      const res = await libraryFetch('/api/collections', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const collection: Collection = data.collection;
+      setCollections((prev) => [...prev, collection]);
+      setNewCollectionName('');
+      setCreatingCollection(false);
+
+      const next = [...itemCollectionIds, collection.id];
+      setItemCollectionIds(next);
+      await libraryFetch(`/api/shelf/${media.id}/collections`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ collection_ids: next }),
+      });
+    } catch {
+      // best-effort
+    }
+  }, [newCollectionName, media, itemCollectionIds]);
+
+  const openProgressModal = useCallback(async () => {
+    if (!media) return;
+    setProgressModalOpen(true);
+    if (media.type === 'book') {
+      setPageInput(latestPage > 0 ? String(latestPage) : '');
+    } else if (media.type === 'series') {
+      setEpisodesLoading(true);
+      try {
+        const res = await libraryFetch(`/api/media/${media.id}/episodes`);
+        if (res.ok) setEpisodesData(await res.json());
+      } finally {
+        setEpisodesLoading(false);
+      }
+    }
+  }, [media, latestPage]);
+
+  const savePage = useCallback(async () => {
+    if (!media) return;
+    const page = parseInt(pageInput, 10);
+    if (!Number.isFinite(page) || page <= 0) return;
+    setSavingProgress(true);
+    try {
+      const total = media.pages ?? 0;
+      const pct = total > 0 ? Math.min(100, Math.round((page / total) * 100)) : 0;
+      await libraryFetch('/api/activity/progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ media_id: media.id, page, progress_pct: pct }),
+      });
+      setLatestPage(page);
+      setProgressLabel(total > 0 ? `page ${page}/${total}` : `page ${page}`);
+      setProgressModalOpen(false);
+    } catch {
+      // best-effort — reopening the modal will show the true saved value
+    } finally {
+      setSavingProgress(false);
+    }
+  }, [media, pageInput]);
+
+  const toggleEpisode = useCallback(
+    async (episodeId: number, watched: boolean) => {
+      if (!episodesData) return;
+      const nextWatched = { ...episodesData.watched };
+      if (watched) nextWatched[episodeId] = Math.floor(Date.now() / 1000);
+      else delete nextWatched[episodeId];
+      const nextCount = Object.keys(nextWatched).length;
+      setEpisodesData({ ...episodesData, watched: nextWatched, watched_count: nextCount });
+      setProgressLabel(episodesData.total > 0 ? `ep ${nextCount}/${episodesData.total}` : `ep ${nextCount}`);
+      try {
+        await libraryFetch(`/api/episodes/${episodeId}/watch`, { method: watched ? 'PUT' : 'DELETE' });
+      } catch {
+        // best-effort
+      }
+    },
+    [episodesData]
+  );
 
   const genres = media?.genres
     ? media.genres
@@ -144,13 +404,43 @@ export default function MediaDetailScreen() {
               </ThemedText>
             )}
 
-            {shelfStatus && (
-              <View style={[styles.statusBadge, { backgroundColor: `${STATUS_COLOR[shelfStatus]}22` }]}>
-                <Text style={[styles.statusBadgeText, { color: STATUS_COLOR[shelfStatus] }]}>
-                  {statusLabel(shelfStatus, media.type)}
-                </Text>
-              </View>
-            )}
+            {/* Status + collections — mirrors nons-library's ShelfStatusBar,
+                with the update-progress icon folded into the same pill
+                (rather than a separate floating button) so it can't drift
+                out of alignment with it. */}
+            <Pressable
+              onPress={() => setSheetOpen(true)}
+              style={[
+                styles.shelfButton,
+                { borderColor: shelfStatus ? STATUS_COLOR[shelfStatus] : theme.backgroundElement },
+              ]}>
+              {!shelfStatus && <SymbolView name={ADD_ICON} tintColor={theme.textSecondary} size={15} />}
+              <Text
+                numberOfLines={1}
+                style={[styles.shelfButtonText, { color: shelfStatus ? STATUS_COLOR[shelfStatus] : theme.textSecondary }]}>
+                {shelfStatus
+                  ? shelfOptionLabel(shelfStatus, media.type === 'book') +
+                    (shelfStatus === 'active' && progressLabel ? ` (${progressLabel})` : '')
+                  : 'Add to shelf'}
+              </Text>
+
+              {/* Nested Pressable — only while actively reading/watching, same
+                  condition as ShelfStatusBar's onEditProgress. RN's touch
+                  responder system routes the tap to this inner one, not the
+                  outer "open status sheet" Pressable, without needing
+                  stopPropagation. */}
+              {shelfStatus === 'active' && (
+                <Pressable onPress={openProgressModal} hitSlop={8} style={styles.progressInlineButton}>
+                  <SymbolView name={PROGRESS_ICON} tintColor={STATUS_COLOR[shelfStatus]} size={19} />
+                </Pressable>
+              )}
+
+              <SymbolView
+                name={CHEVRON_DOWN_ICON}
+                tintColor={shelfStatus ? STATUS_COLOR[shelfStatus] : theme.textSecondary}
+                size={15}
+              />
+            </Pressable>
 
             {genres.length > 0 && (
               <View style={styles.genreRow}>
@@ -173,6 +463,213 @@ export default function MediaDetailScreen() {
           </ScrollView>
         )}
       </SafeAreaView>
+
+      {/* Status + collections bottom sheet, same pattern as the Library
+          screen's sort menu: backdrop dismiss + a rounded sheet. */}
+      <Modal visible={sheetOpen} transparent animationType="slide" onRequestClose={() => setSheetOpen(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setSheetOpen(false)} />
+        <SafeAreaView style={styles.sheetWrap} edges={['bottom']} pointerEvents="box-none">
+          <ThemedView type="backgroundElement" style={styles.sheet}>
+            <View style={styles.sheetHeader}>
+              <ThemedText type="smallBold">Status</ThemedText>
+              <Pressable onPress={() => setSheetOpen(false)} hitSlop={8}>
+                <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={18} />
+              </Pressable>
+            </View>
+
+            <View style={styles.statusOptionsRow}>
+              {STATUS_ORDER.map((status) => {
+                const color = STATUS_COLOR[status];
+                const isCurrent = shelfStatus === status;
+                return (
+                  <Pressable
+                    key={status}
+                    onPress={() => changeStatus(status)}
+                    style={[
+                      styles.statusOption,
+                      { borderColor: color, backgroundColor: isCurrent ? `${color}26` : 'transparent' },
+                    ]}>
+                    {isCurrent && <SymbolView name={CHECK_ICON} tintColor={color} size={12} />}
+                    <Text style={[styles.statusOptionText, { color }]}>
+                      {shelfOptionLabel(status, media?.type === 'book')}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={[styles.sheetDivider, { backgroundColor: theme.backgroundSelected }]} />
+
+            <ThemedText type="small" themeColor="textSecondary" style={styles.collectionsLabel}>
+              Collections
+            </ThemedText>
+
+            {collections.length === 0 && !creatingCollection ? (
+              <ThemedText type="small" themeColor="textSecondary">
+                No collections yet
+              </ThemedText>
+            ) : (
+              <View style={styles.collectionsRow}>
+                {collections.map((col) => {
+                  const on = itemCollectionIds.includes(col.id);
+                  return (
+                    <Pressable
+                      key={col.id}
+                      onPress={() => toggleCollection(col.id)}
+                      style={[
+                        styles.collectionChip,
+                        on
+                          ? { backgroundColor: `${NONS_PRIMARY}33`, borderColor: 'transparent' }
+                          : { borderColor: theme.backgroundElement },
+                      ]}>
+                      <SymbolView
+                        name={on ? CHECK_ICON : ADD_ICON}
+                        tintColor={on ? NONS_PRIMARY : theme.textSecondary}
+                        size={12}
+                      />
+                      <Text style={[styles.collectionChipText, { color: on ? NONS_PRIMARY : theme.textSecondary }]}>
+                        {col.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+
+            {creatingCollection ? (
+              <View style={styles.newCollectionRow}>
+                <TextInput
+                  value={newCollectionName}
+                  onChangeText={setNewCollectionName}
+                  placeholder="Collection name"
+                  placeholderTextColor={theme.textSecondary}
+                  autoFocus
+                  onSubmitEditing={createCollection}
+                  style={[styles.newCollectionInput, { backgroundColor: theme.background, color: theme.text }]}
+                />
+                <Pressable onPress={createCollection} disabled={!newCollectionName.trim()}>
+                  <Text style={[styles.newCollectionCreateText, { opacity: newCollectionName.trim() ? 1 : 0.4 }]}>
+                    Create
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setCreatingCollection(false);
+                    setNewCollectionName('');
+                  }}
+                  hitSlop={8}>
+                  <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={16} />
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable onPress={() => setCreatingCollection(true)} style={styles.newCollectionButton}>
+                <SymbolView name={ADD_ICON} tintColor={theme.textSecondary} size={13} />
+                <Text style={[styles.newCollectionButtonText, { color: theme.textSecondary }]}>New collection</Text>
+              </Pressable>
+            )}
+          </ThemedView>
+        </SafeAreaView>
+      </Modal>
+
+      {/* Update-progress modal — mirrors nons-library's ProgressModal.tsx,
+          scoped to "main details": a page input for books, an episode
+          watched-grid for series (no per-episode info popover, no "Finished"
+          hand-off yet — status already moves to "done" via the sheet above). */}
+      <Modal
+        visible={progressModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setProgressModalOpen(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setProgressModalOpen(false)} />
+        <SafeAreaView style={styles.sheetWrap} edges={['bottom']} pointerEvents="box-none">
+          <ThemedView type="backgroundElement" style={[styles.sheet, styles.progressSheet]}>
+            <View style={styles.sheetHeader}>
+              <ThemedText type="smallBold">Update progress</ThemedText>
+              <Pressable onPress={() => setProgressModalOpen(false)} hitSlop={8}>
+                <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={18} />
+              </Pressable>
+            </View>
+
+            {media?.type === 'book' ? (
+              <View>
+                <View style={styles.progressInputRow}>
+                  <TextInput
+                    value={pageInput}
+                    onChangeText={setPageInput}
+                    keyboardType="number-pad"
+                    placeholder={media.pages ? `0 – ${media.pages}` : 'Page'}
+                    placeholderTextColor={theme.textSecondary}
+                    style={[styles.progressInput, { backgroundColor: theme.background, color: theme.text }]}
+                  />
+                  {media.pages ? <Text style={{ color: theme.textSecondary }}> / {media.pages}</Text> : null}
+                </View>
+
+                {media.pages && pageInput.trim() ? (
+                  <View style={[styles.progressTrack, { backgroundColor: theme.backgroundSelected }]}>
+                    <View
+                      style={[
+                        styles.progressFill,
+                        {
+                          width: `${Math.min(100, Math.max(0, Math.round(((parseInt(pageInput, 10) || 0) / media.pages) * 100)))}%`,
+                        },
+                      ]}
+                    />
+                  </View>
+                ) : null}
+
+                <Pressable
+                  onPress={savePage}
+                  disabled={savingProgress || !pageInput.trim()}
+                  style={[
+                    styles.progressSaveButton,
+                    { borderColor: NONS_PRIMARY, opacity: savingProgress || !pageInput.trim() ? 0.5 : 1 },
+                  ]}>
+                  <Text style={styles.progressSaveButtonText}>{savingProgress ? 'Saving…' : 'Save'}</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <ScrollView style={styles.episodesScroll}>
+                {episodesLoading ? (
+                  <ThemedText themeColor="textSecondary">Loading…</ThemedText>
+                ) : episodesData && episodesData.total > 0 ? (
+                  episodesData.seasons.map((s) => {
+                    const seen = s.episodes.filter((ep) => episodesData.watched[ep.id]).length;
+                    return (
+                      <View key={s.season} style={styles.seasonBlock}>
+                        <ThemedText type="smallBold" themeColor="textSecondary" style={styles.seasonTitle}>
+                          Season {s.season} · {seen}/{s.episodes.length}
+                        </ThemedText>
+                        <View style={styles.episodeGrid}>
+                          {s.episodes.map((ep) => {
+                            const watched = !!episodesData.watched[ep.id];
+                            return (
+                              <Pressable
+                                key={ep.id}
+                                onPress={() => toggleEpisode(ep.id, !watched)}
+                                style={[
+                                  styles.episodeCell,
+                                  watched
+                                    ? { backgroundColor: `${NONS_PRIMARY}33`, borderColor: NONS_PRIMARY }
+                                    : { borderColor: theme.backgroundElement },
+                                ]}>
+                                <Text style={{ color: watched ? NONS_PRIMARY : theme.textSecondary, fontSize: 12, fontWeight: '600' }}>
+                                  {ep.number}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    );
+                  })
+                ) : (
+                  <ThemedText themeColor="textSecondary">No episodes yet</ThemedText>
+                )}
+              </ScrollView>
+            )}
+          </ThemedView>
+        </SafeAreaView>
+      </Modal>
     </ThemedView>
   );
 }
@@ -242,15 +739,25 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: Spacing.one,
   },
-  statusBadge: {
+  shelfButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
     borderRadius: Spacing.four,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.one,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.four,
+    paddingVertical: Spacing.two + 2,
     marginTop: Spacing.three,
+    maxWidth: '100%',
   },
-  statusBadgeText: {
-    fontSize: 12,
+  shelfButtonText: {
+    fontSize: 14,
     fontWeight: '600',
+    flexShrink: 1,
+  },
+  progressInlineButton: {
+    paddingHorizontal: Spacing.one,
+    paddingVertical: Spacing.one,
   },
   genreRow: {
     flexDirection: 'row',
@@ -279,5 +786,160 @@ const styles = StyleSheet.create({
   description: {
     fontSize: 14,
     lineHeight: 21,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+  },
+  sheetWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  sheet: {
+    borderTopLeftRadius: Spacing.four,
+    borderTopRightRadius: Spacing.four,
+    paddingTop: Spacing.three,
+    paddingHorizontal: Spacing.four,
+    paddingBottom: Spacing.four,
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: Spacing.three,
+  },
+  statusOptionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+  },
+  statusOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+    borderRadius: Spacing.four,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one + 2,
+  },
+  statusOptionText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  sheetDivider: {
+    height: 1,
+    marginVertical: Spacing.three,
+  },
+  collectionsLabel: {
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: Spacing.two,
+  },
+  collectionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+  },
+  collectionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+    borderRadius: Spacing.four,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: Spacing.one,
+  },
+  collectionChipText: {
+    fontSize: 12,
+  },
+  newCollectionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    marginTop: Spacing.two,
+  },
+  newCollectionInput: {
+    flex: 1,
+    borderRadius: Spacing.two,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: Spacing.one + 2,
+    fontSize: 13,
+  },
+  newCollectionCreateText: {
+    color: NONS_PRIMARY,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  newCollectionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+    marginTop: Spacing.two,
+  },
+  newCollectionButtonText: {
+    fontSize: 12,
+  },
+  progressSheet: {
+    maxHeight: '80%',
+  },
+  progressInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+  },
+  progressInput: {
+    width: 100,
+    borderRadius: Spacing.two,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: Spacing.one + 2,
+    fontSize: 14,
+  },
+  progressTrack: {
+    height: 4,
+    borderRadius: 2,
+    overflow: 'hidden',
+    marginTop: Spacing.three,
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 2,
+    backgroundColor: NONS_PRIMARY,
+  },
+  progressSaveButton: {
+    alignSelf: 'flex-start',
+    borderRadius: Spacing.two,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.four,
+    paddingVertical: Spacing.two,
+    marginTop: Spacing.three,
+  },
+  progressSaveButtonText: {
+    color: NONS_PRIMARY,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  episodesScroll: {
+    maxHeight: 400,
+  },
+  seasonBlock: {
+    marginBottom: Spacing.three,
+  },
+  seasonTitle: {
+    marginBottom: Spacing.two,
+  },
+  episodeGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.one,
+  },
+  episodeCell: {
+    width: 40,
+    height: 36,
+    borderRadius: Spacing.one,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
