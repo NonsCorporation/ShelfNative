@@ -1,5 +1,6 @@
 import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
+import { Link } from 'expo-router';
+import { Platform, Pressable, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AnimatedIcon } from '@/components/animated-icon';
@@ -8,6 +9,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { WebBadge } from '@/components/web-badge';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { useAuth } from '@/contexts/auth-context';
 
 function getDevMenuHint() {
   if (Platform.OS === 'web') {
@@ -29,6 +31,8 @@ function getDevMenuHint() {
 }
 
 export default function HomeScreen() {
+  const { isAuthenticated, isLoading, user, logout } = useAuth();
+
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
@@ -54,6 +58,27 @@ export default function HomeScreen() {
             hint={<ThemedText type="code">npm run reset-project</ThemedText>}
           />
         </ThemedView>
+
+        {/* shelf-native shares its identity with nons — this just opens the
+            shared login screen (see src/app/login.tsx). */}
+        {!isLoading && (
+          <ThemedView type="backgroundElement" style={styles.stepContainer}>
+            {isAuthenticated ? (
+              <>
+                <ThemedText type="small">Signed in as {user?.username}</ThemedText>
+                <Pressable onPress={() => logout()}>
+                  <ThemedText type="linkPrimary">Log out</ThemedText>
+                </Pressable>
+              </>
+            ) : (
+              <Link href="/login" asChild>
+                <Pressable>
+                  <ThemedText type="linkPrimary">Log in with your nons account</ThemedText>
+                </Pressable>
+              </Link>
+            )}
+          </ThemedView>
+        )}
 
         {Platform.OS === 'web' && <WebBadge />}
       </SafeAreaView>
