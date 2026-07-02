@@ -4,6 +4,7 @@ import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
+  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -96,6 +97,12 @@ const FOLDER_ICON = { ios: 'folder' as const, android: 'folder' as const, web: '
 // Matches nons-library's hasRating/hasReview toggle icons (IoStar, IoChatbubbleOutline).
 const RATED_ICON = { ios: 'star' as const, android: 'star' as const, web: 'star' as const };
 const REVIEWED_ICON = { ios: 'bubble.left' as const, android: 'chat_bubble' as const, web: 'chat_bubble' as const };
+
+// Sort control icons, matching nons-library's sort button + BsSortUp/BsSortDown.
+const CHEVRON_DOWN_ICON = { ios: 'chevron.down' as const, android: 'expand_more' as const, web: 'expand_more' as const };
+const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 'check' as const };
+const SORT_ASC_ICON = { ios: 'arrow.up' as const, android: 'arrow_upward' as const, web: 'arrow_upward' as const };
+const SORT_DESC_ICON = { ios: 'arrow.down' as const, android: 'arrow_downward' as const, web: 'arrow_downward' as const };
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'added', label: 'Recently added' },
@@ -217,16 +224,11 @@ function IconToggle({
   );
 }
 
-function FilterRow({ label, children }: { label: string; children: ReactNode }) {
+function FilterRow({ children }: { children: ReactNode }) {
   return (
-    <View>
-      <ThemedText type="small" themeColor="textSecondary" style={styles.filterLabel}>
-        {label}
-      </ThemedText>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-        {children}
-      </ScrollView>
-    </View>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+      {children}
+    </ScrollView>
   );
 }
 
@@ -262,6 +264,7 @@ export default function LibraryScreen() {
   const [collectionId, setCollectionId] = useState<number | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>('added');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
 
   const toggleType = useCallback((type: MediaType) => {
     setSelectedTypes((prev) => {
@@ -424,7 +427,7 @@ export default function LibraryScreen() {
                 style={[styles.searchInput, { backgroundColor: theme.backgroundElement, color: theme.text }]}
               />
 
-              <FilterRow label="Shelf">
+              <FilterRow>
                 <Chip
                   label="All"
                   selected={statusFilter === 'all'}
@@ -449,7 +452,7 @@ export default function LibraryScreen() {
               </FilterRow>
 
               {collections.length > 0 && (
-                <FilterRow label="Collections">
+                <FilterRow>
                   <Chip label="All" selected={collectionId === null} onPress={() => setCollectionId(null)} />
                   {collections.map((c) => (
                     <Chip
@@ -496,39 +499,24 @@ export default function LibraryScreen() {
                 <IconToggle icon={RATED_ICON} selected={ratedOnly} onPress={() => setRatedOnly((v) => !v)} />
               </View>
 
-              <View>
-                <ThemedText type="small" themeColor="textSecondary" style={styles.filterLabel}>
-                  Sort by
-                </ThemedText>
-                <View style={styles.sortRow}>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.chipRow}
-                    style={styles.sortScroll}>
-                    {SORT_OPTIONS.map((opt) => (
-                      <Chip
-                        key={opt.value}
-                        label={opt.label}
-                        selected={sortKey === opt.value}
-                        onPress={() => setSortKey(opt.value)}
-                      />
-                    ))}
-                  </ScrollView>
-                  <Pressable
-                    onPress={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
-                    style={[styles.sortDirButton, { backgroundColor: theme.backgroundElement }]}>
-                    <SymbolView
-                      name={
-                        sortDir === 'asc'
-                          ? { ios: 'arrow.up', android: 'arrow_upward', web: 'arrow_upward' }
-                          : { ios: 'arrow.down', android: 'arrow_downward', web: 'arrow_downward' }
-                      }
-                      tintColor={theme.text}
-                      size={16}
-                    />
-                  </Pressable>
-                </View>
+              <View style={styles.sortRow}>
+                <Pressable
+                  onPress={() => setSortMenuOpen(true)}
+                  style={[styles.sortButton, { borderColor: theme.backgroundElement }]}>
+                  <Text style={[styles.sortButtonText, { color: theme.text }]}>
+                    {SORT_OPTIONS.find((opt) => opt.value === sortKey)?.label}
+                  </Text>
+                  <SymbolView name={CHEVRON_DOWN_ICON} tintColor={theme.textSecondary} size={14} />
+                </Pressable>
+                <Pressable
+                  onPress={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                  style={[styles.sortDirButton, { backgroundColor: theme.backgroundElement }]}>
+                  <SymbolView
+                    name={sortDir === 'asc' ? SORT_ASC_ICON : SORT_DESC_ICON}
+                    tintColor={theme.text}
+                    size={16}
+                  />
+                </Pressable>
               </View>
             </View>
           }
@@ -594,6 +582,30 @@ export default function LibraryScreen() {
           )}
         />
       </SafeAreaView>
+
+      {/* Sort menu — a bottom sheet, matching nons-library's mobile sort
+          dropdown (Library.tsx:694-713): backdrop dismiss + a row per option
+          with a checkmark on the selected one. */}
+      <Modal visible={sortMenuOpen} transparent animationType="slide" onRequestClose={() => setSortMenuOpen(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setSortMenuOpen(false)} />
+        <SafeAreaView style={styles.sortSheetWrap} edges={['bottom']} pointerEvents="box-none">
+          <ThemedView type="backgroundElement" style={styles.sortSheet}>
+            <View style={[styles.sortSheetHandle, { backgroundColor: theme.backgroundSelected }]} />
+            {SORT_OPTIONS.map((opt) => (
+              <Pressable
+                key={opt.value}
+                onPress={() => {
+                  setSortKey(opt.value);
+                  setSortMenuOpen(false);
+                }}
+                style={styles.sortSheetRow}>
+                <ThemedText style={{ fontWeight: sortKey === opt.value ? '700' : '400' }}>{opt.label}</ThemedText>
+                {sortKey === opt.value && <SymbolView name={CHECK_ICON} tintColor={theme.text} size={16} />}
+              </Pressable>
+            ))}
+          </ThemedView>
+        </SafeAreaView>
+      </Modal>
     </ThemedView>
   );
 }
@@ -668,9 +680,6 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.two,
     fontSize: 14,
   },
-  filterLabel: {
-    marginBottom: Spacing.one,
-  },
   chipRow: {
     gap: Spacing.two,
     paddingRight: Spacing.three,
@@ -701,8 +710,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.two,
   },
-  sortScroll: {
+  sortButton: {
     flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: Spacing.three,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+  },
+  sortButtonText: {
+    fontSize: 14,
   },
   sortDirButton: {
     width: 32,
@@ -710,6 +729,36 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+  },
+  sortSheetWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  sortSheet: {
+    borderTopLeftRadius: Spacing.four,
+    borderTopRightRadius: Spacing.four,
+    paddingTop: Spacing.two,
+    paddingBottom: Spacing.three,
+  },
+  sortSheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: Spacing.two,
+  },
+  sortSheetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.four,
+    paddingVertical: Spacing.three,
   },
   card: {
     borderRadius: Spacing.two,
