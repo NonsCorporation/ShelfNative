@@ -1,7 +1,8 @@
 import { Image } from 'expo-image';
 import { Link } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, StyleSheet, useWindowDimensions } from 'react-native';
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
@@ -31,16 +32,36 @@ interface ShelfItem {
   media: Media;
 }
 
-// Mirrors nons-library's status labels, but split by media type since "reading"
-// only makes sense for books — movies/series get "watching" instead.
+// Matches nons-library's STATUS_COLOR (src/lib/shelf.ts) so a status reads the
+// same color on web and here.
+const STATUS_COLOR: Record<ShelfStatus, string> = {
+  wishlist: '#6768ab',
+  active: '#f5a623',
+  done: '#3ec98a',
+  dnf: '#647da3',
+};
+
+// Same per-platform symbol name per media type (book/movie/series), used for
+// the corner badge on each cover. Android/web names verified against the
+// installed expo-symbols Material catalog; iOS uses the standard SF Symbols.
+const TYPE_SYMBOL: Record<MediaType, { ios: 'book.closed' | 'film' | 'tv'; android: 'menu_book' | 'movie' | 'tv'; web: 'menu_book' | 'movie' | 'tv' }> = {
+  book: { ios: 'book.closed', android: 'menu_book', web: 'menu_book' },
+  movie: { ios: 'film', android: 'movie', web: 'movie' },
+  series: { ios: 'tv', android: 'tv', web: 'tv' },
+};
+
+// Mirrors nons-library's status labels (src/lib/shelf.ts statusLabel), split
+// by media type since "reading" only makes sense for books — movies/series
+// get "watching" instead.
 function statusLabel(status: ShelfStatus, type: MediaType): string {
+  const isBook = type === 'book';
   switch (status) {
     case 'wishlist':
-      return 'Want to';
+      return isBook ? 'Want to read' : 'Want to watch';
     case 'active':
-      return type === 'book' ? 'Reading' : 'Watching';
+      return isBook ? 'Reading' : 'Watching';
     case 'done':
-      return type === 'book' ? 'Read' : 'Watched';
+      return isBook ? 'Read' : 'Watched';
     case 'dnf':
       return 'Dropped';
   }
@@ -153,22 +174,40 @@ export default function LibraryScreen() {
           }
           renderItem={({ item }) => (
             <ThemedView type="backgroundElement" style={[styles.card, { width: cardWidth }]}>
-              <Image
-                source={item.media.cover_url ? { uri: item.media.cover_url } : undefined}
-                style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}
-                contentFit="cover"
-              />
-              <ThemedText type="smallBold" numberOfLines={2} style={styles.cardTitle}>
-                {item.media.title}
-              </ThemedText>
-              {creatorLine(item.media) && (
-                <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                  {creatorLine(item.media)}
+              <View style={styles.coverWrap}>
+                <Image
+                  source={item.media.cover_url ? { uri: item.media.cover_url } : undefined}
+                  style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}
+                  contentFit="cover"
+                />
+
+                {/* Status (top-left), e.g. "Want to read" / "Watching". */}
+                <View style={[styles.statusBadge, { backgroundColor: `${STATUS_COLOR[item.status]}d0` }]}>
+                  <Text style={styles.statusBadgeText}>{statusLabel(item.status, item.media.type)}</Text>
+                </View>
+
+                {/* Media type (top-right). */}
+                <View style={styles.typeBadge}>
+                  <SymbolView name={TYPE_SYMBOL[item.media.type]} tintColor="#ffffff" size={14} />
+                </View>
+
+                {item.media.year ? (
+                  <View style={styles.yearBadge}>
+                    <Text style={styles.yearBadgeText}>{item.media.year}</Text>
+                  </View>
+                ) : null}
+              </View>
+
+              <View style={styles.cardBody}>
+                <ThemedText type="smallBold" numberOfLines={2} style={styles.cardTitle}>
+                  {item.media.title}
                 </ThemedText>
-              )}
-              <ThemedView type="backgroundSelected" style={styles.statusPill}>
-                <ThemedText type="small">{statusLabel(item.status, item.media.type)}</ThemedText>
-              </ThemedView>
+                {creatorLine(item.media) && (
+                  <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                    {creatorLine(item.media)}
+                  </ThemedText>
+                )}
+              </View>
             </ThemedView>
           )}
         />
@@ -212,24 +251,60 @@ const styles = StyleSheet.create({
   },
   card: {
     borderRadius: Spacing.two,
-    padding: Spacing.two,
+    overflow: 'hidden',
     marginBottom: Spacing.three,
-    gap: Spacing.half,
+  },
+  coverWrap: {
+    width: '100%',
+    aspectRatio: 2 / 3,
   },
   cover: {
     width: '100%',
-    aspectRatio: 2 / 3,
-    borderRadius: Spacing.one,
-    marginBottom: Spacing.one,
+    height: '100%',
+  },
+  cardBody: {
+    padding: Spacing.two,
+    gap: Spacing.half,
   },
   cardTitle: {
     lineHeight: 18,
   },
-  statusPill: {
-    alignSelf: 'flex-start',
+  statusBadge: {
+    position: 'absolute',
+    top: Spacing.one,
+    left: Spacing.one,
     borderRadius: Spacing.four,
     paddingHorizontal: Spacing.two,
-    paddingVertical: Spacing.half,
-    marginTop: Spacing.half,
+    paddingVertical: 2,
+  },
+  statusBadgeText: {
+    color: '#ffffff',
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  typeBadge: {
+    position: 'absolute',
+    top: Spacing.one,
+    right: Spacing.one,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  yearBadge: {
+    position: 'absolute',
+    bottom: Spacing.one,
+    right: Spacing.one,
+    borderRadius: Spacing.four,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: 2,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+  },
+  yearBadgeText: {
+    color: 'rgba(255,255,255,0.9)',
+    fontSize: 10,
+    fontWeight: '500',
   },
 });
