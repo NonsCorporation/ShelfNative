@@ -86,7 +86,7 @@ const STATUS_OPTIONS: { value: ShelfStatus; label: string }[] = [
   { value: 'wishlist', label: 'Want to' },
   { value: 'active', label: 'In progress' },
   { value: 'done', label: 'Done' },
-  { value: 'dnf', label: 'Dropped' },
+  { value: 'dnf', label: 'Did not finish' },
 ];
 
 // Matches nons-library's shelfNav icons (Library.tsx:412-419): "all" gets a
@@ -125,7 +125,7 @@ function statusLabel(status: ShelfStatus, type: MediaType): string {
     case 'done':
       return isBook ? 'Read' : 'Watched';
     case 'dnf':
-      return 'Dropped';
+      return 'Did not finish';
   }
 }
 
@@ -224,7 +224,12 @@ function IconToggle({
   );
 }
 
-function FilterRow({ children }: { children: ReactNode }) {
+// wrap: lays chips out over multiple lines instead of horizontal scroll —
+// used for the Shelf row, since "Did not finish" pushes it past one line.
+function FilterRow({ children, wrap = false }: { children: ReactNode; wrap?: boolean }) {
+  if (wrap) {
+    return <View style={styles.chipWrapRow}>{children}</View>;
+  }
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
       {children}
@@ -427,7 +432,7 @@ export default function LibraryScreen() {
                 style={[styles.searchInput, { backgroundColor: theme.backgroundElement, color: theme.text }]}
               />
 
-              <FilterRow>
+              <FilterRow wrap>
                 <Chip
                   label="All"
                   selected={statusFilter === 'all'}
@@ -683,6 +688,11 @@ const styles = StyleSheet.create({
   chipRow: {
     gap: Spacing.two,
     paddingRight: Spacing.three,
+  },
+  chipWrapRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
   },
   chip: {
     flexDirection: 'row',
