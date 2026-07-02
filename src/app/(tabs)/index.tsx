@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { Link } from 'expo-router';
-import { SymbolView } from 'expo-symbols';
+import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
@@ -53,6 +53,14 @@ interface Collection {
   count: number;
 }
 
+// nons-library-server's Rating model carries both fields together (value:
+// 1-10, 0 = review-only; review: text) — one fetch covers both the "Rated"
+// and "Reviewed" filters, no separate reviews endpoint needed.
+interface RatingInfo {
+  value: number;
+  review: string;
+}
+
 // Matches nons-library's STATUS_COLOR (src/lib/shelf.ts) so a status reads the
 // same color on web and here.
 const STATUS_COLOR: Record<ShelfStatus, string> = {
@@ -71,13 +79,6 @@ const TYPE_SYMBOL: Record<MediaType, { ios: 'book.closed' | 'film' | 'tv'; andro
   series: { ios: 'tv', android: 'tv', web: 'tv' },
 };
 
-const TYPE_OPTIONS: { value: 'all' | MediaType; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'book', label: 'Books' },
-  { value: 'movie', label: 'Movies' },
-  { value: 'series', label: 'Series' },
-];
-
 // Excludes "all", which nons-library's shelfNav renders separately with an
 // icon instead of a status dot.
 const STATUS_OPTIONS: { value: ShelfStatus; label: string }[] = [
@@ -91,8 +92,10 @@ const STATUS_OPTIONS: { value: ShelfStatus; label: string }[] = [
 // stack/layers icon, collections get a folder icon — everything else gets a
 // status-colored dot instead.
 const ALL_SHELVES_ICON = { ios: 'square.stack' as const, android: 'layers' as const, web: 'layers' as const };
-const RATED_ICON = { ios: 'star' as const, android: 'star' as const, web: 'star' as const };
 const FOLDER_ICON = { ios: 'folder' as const, android: 'folder' as const, web: 'folder' as const };
+// Matches nons-library's hasRating/hasReview toggle icons (IoStar, IoChatbubbleOutline).
+const RATED_ICON = { ios: 'star' as const, android: 'star' as const, web: 'star' as const };
+const REVIEWED_ICON = { ios: 'bubble.left' as const, android: 'chat_bubble' as const, web: 'chat_bubble' as const };
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'added', label: 'Recently added' },
@@ -127,12 +130,12 @@ function creatorLine(media: Media): string | null {
   return parts.length ? parts.join(' · ') : null;
 }
 
-function compareItems(a: ShelfItem, b: ShelfItem, key: SortKey, ratings: Map<number, number>): number {
+function compareItems(a: ShelfItem, b: ShelfItem, key: SortKey, ratings: Map<number, RatingInfo>): number {
   switch (key) {
     case 'added':
       return a.created_at - b.created_at;
     case 'rating':
-      return (ratings.get(a.media_id) ?? 0) - (ratings.get(b.media_id) ?? 0);
+      return (ratings.get(a.media_id)?.value ?? 0) - (ratings.get(b.media_id)?.value ?? 0);
     case 'title':
       return a.media.title.localeCompare(b.media.title);
     case 'year':
@@ -186,6 +189,34 @@ function Chip({
   );
 }
 
+// Icon-only round toggle, for the book/movie/series/reviewed/rated row —
+// nons-library's equivalents (type filter, hasRating, hasReview) are text
+// buttons on web; on a phone-width toolbar, icon-only reads better.
+function IconToggle({
+  icon,
+  selected,
+  onPress,
+}: {
+  icon: SymbolViewProps['name'];
+  selected: boolean;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      style={[
+        styles.iconToggle,
+        {
+          backgroundColor: selected ? theme.backgroundSelected : 'transparent',
+          borderColor: selected ? theme.backgroundSelected : theme.backgroundElement,
+        },
+      ]}>
+      <SymbolView name={icon} tintColor={selected ? theme.text : theme.textSecondary} size={16} />
+    </Pressable>
+  );
+}
+
 function FilterRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <View>
@@ -216,17 +247,30 @@ export default function LibraryScreen() {
   const { width } = useWindowDimensions();
   const [items, setItems] = useState<ShelfItem[] | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
-  const [ratings, setRatings] = useState<Map<number, number>>(new Map());
+  const [ratings, setRatings] = useState<Map<number, RatingInfo>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const [query, setQuery] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'all' | MediaType>('all');
+  // Empty set = no type filter (search all types) — a book/movie/series icon
+  // toggle row, not the exclusive "all/book/movie/series" radio nons-library
+  // uses on web.
+  const [selectedTypes, setSelectedTypes] = useState<Set<MediaType>>(new Set());
   const [statusFilter, setStatusFilter] = useState<'all' | ShelfStatus>('all');
   const [ratedOnly, setRatedOnly] = useState(false);
+  const [reviewedOnly, setReviewedOnly] = useState(false);
   const [collectionId, setCollectionId] = useState<number | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>('added');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
+
+  const toggleType = useCallback((type: MediaType) => {
+    setSelectedTypes((prev) => {
+      const next = new Set(prev);
+      if (next.has(type)) next.delete(type);
+      else next.add(type);
+      return next;
+    });
+  }, []);
 
   // Fetches everything in one go and filters/sorts client-side, same as
   // nons-library's own Library screen — /api/shelf has no search/sort/type
@@ -251,10 +295,13 @@ export default function LibraryScreen() {
 
       if (ratingsRes.ok) {
         const ratingsData = await ratingsRes.json();
-        const map = new Map<number, number>();
+        const map = new Map<number, RatingInfo>();
         for (const r of ratingsData.items ?? []) {
           if (typeof r.media_id === 'number') {
-            map.set(r.media_id, typeof r.rating === 'number' ? r.rating : 1);
+            map.set(r.media_id, {
+              value: typeof r.value === 'number' ? r.value : 0,
+              review: typeof r.review === 'string' ? r.review : '',
+            });
           }
         }
         setRatings(map);
@@ -291,15 +338,16 @@ export default function LibraryScreen() {
       books: all.filter((i) => i.media.type === 'book').length,
       movies: all.filter((i) => i.media.type === 'movie').length,
       series: all.filter((i) => i.media.type === 'series').length,
-      rated: all.filter((i) => ratings.has(i.media_id)).length,
+      rated: all.filter((i) => (ratings.get(i.media_id)?.value ?? 0) > 0).length,
     };
   }, [items, ratings]);
 
   const filteredItems = useMemo(() => {
     let list = items ?? [];
-    if (typeFilter !== 'all') list = list.filter((i) => i.media.type === typeFilter);
+    if (selectedTypes.size > 0) list = list.filter((i) => selectedTypes.has(i.media.type));
     if (statusFilter !== 'all') list = list.filter((i) => i.status === statusFilter);
-    if (ratedOnly) list = list.filter((i) => ratings.has(i.media_id));
+    if (ratedOnly) list = list.filter((i) => (ratings.get(i.media_id)?.value ?? 0) > 0);
+    if (reviewedOnly) list = list.filter((i) => !!ratings.get(i.media_id)?.review?.trim());
     if (collectionId !== null) list = list.filter((i) => i.collection_ids?.includes(collectionId));
 
     const q = query.trim().toLowerCase();
@@ -314,7 +362,7 @@ export default function LibraryScreen() {
       const cmp = compareItems(a, b, sortKey, ratings);
       return sortDir === 'asc' ? cmp : -cmp;
     });
-  }, [items, typeFilter, statusFilter, ratedOnly, collectionId, query, sortKey, sortDir, ratings]);
+  }, [items, selectedTypes, statusFilter, ratedOnly, reviewedOnly, collectionId, query, sortKey, sortDir, ratings]);
 
   const horizontalPadding = Spacing.three;
   const gap = Spacing.three;
@@ -376,17 +424,6 @@ export default function LibraryScreen() {
                 style={[styles.searchInput, { backgroundColor: theme.backgroundElement, color: theme.text }]}
               />
 
-              <FilterRow label="Type">
-                {TYPE_OPTIONS.map((opt) => (
-                  <Chip
-                    key={opt.value}
-                    label={opt.label}
-                    selected={typeFilter === opt.value}
-                    onPress={() => setTypeFilter(opt.value)}
-                  />
-                ))}
-              </FilterRow>
-
               <FilterRow label="Shelf">
                 <Chip
                   label="All"
@@ -409,14 +446,6 @@ export default function LibraryScreen() {
                     leading={<View style={[styles.statusDot, { backgroundColor: STATUS_COLOR[opt.value] }]} />}
                   />
                 ))}
-                <Chip
-                  label="Rated"
-                  selected={ratedOnly}
-                  onPress={() => setRatedOnly((v) => !v)}
-                  leading={
-                    <SymbolView name={RATED_ICON} tintColor={ratedOnly ? theme.text : theme.textSecondary} size={13} />
-                  }
-                />
               </FilterRow>
 
               {collections.length > 0 && (
@@ -440,6 +469,32 @@ export default function LibraryScreen() {
                   ))}
                 </FilterRow>
               )}
+
+              {/* Book/movie/series toggle (multi-select — none selected means
+                  all types) plus reviewed/rated, icon-only. Mirrors
+                  nons-library's type filter + hasReview/hasRating toggles
+                  (Library.tsx:637-651, 91-92), condensed to icons for a
+                  phone-width toolbar. */}
+              <View style={styles.iconToggleRow}>
+                <IconToggle
+                  icon={TYPE_SYMBOL.book}
+                  selected={selectedTypes.has('book')}
+                  onPress={() => toggleType('book')}
+                />
+                <IconToggle
+                  icon={TYPE_SYMBOL.movie}
+                  selected={selectedTypes.has('movie')}
+                  onPress={() => toggleType('movie')}
+                />
+                <IconToggle
+                  icon={TYPE_SYMBOL.series}
+                  selected={selectedTypes.has('series')}
+                  onPress={() => toggleType('series')}
+                />
+                <View style={[styles.iconToggleDivider, { backgroundColor: theme.backgroundElement }]} />
+                <IconToggle icon={REVIEWED_ICON} selected={reviewedOnly} onPress={() => setReviewedOnly((v) => !v)} />
+                <IconToggle icon={RATED_ICON} selected={ratedOnly} onPress={() => setRatedOnly((v) => !v)} />
+              </View>
 
               <View>
                 <ThemedText type="small" themeColor="textSecondary" style={styles.filterLabel}>
@@ -588,6 +643,24 @@ const styles = StyleSheet.create({
   statItem: {
     alignItems: 'center',
     gap: 2,
+  },
+  iconToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  iconToggle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconToggleDivider: {
+    width: 1,
+    height: 20,
+    marginHorizontal: Spacing.half,
   },
   searchInput: {
     borderRadius: Spacing.three,
