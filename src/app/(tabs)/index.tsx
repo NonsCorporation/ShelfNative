@@ -599,11 +599,17 @@ export default function LibraryScreen() {
           style={styles.list}
           contentContainerStyle={[
             styles.listContent,
-            { paddingHorizontal: horizontalPadding, paddingBottom: BottomTabInset + Spacing.three },
+            {
+              // List view goes full-bleed (no side inset) so the card/cover
+              // reach the true screen edges; the toolbar keeps its own
+              // horizontal padding below, independent of this.
+              paddingHorizontal: view === 'list' ? 0 : horizontalPadding,
+              paddingBottom: BottomTabInset + Spacing.three,
+            },
           ]}
           columnWrapperStyle={view === 'grid' && columns > 1 ? { gap } : undefined}
           ListHeaderComponent={
-            <View style={styles.toolbar}>
+            <View style={[styles.toolbar, view === 'list' && { paddingHorizontal: horizontalPadding }]}>
               <ThemedText type="subtitle" style={styles.header}>
                 Library
               </ThemedText>
@@ -1067,21 +1073,20 @@ const styles = StyleSheet.create({
   },
   listCard: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'stretch',
     gap: Spacing.three,
-    borderRadius: Spacing.two,
-    padding: Spacing.three,
-    marginBottom: Spacing.two,
+    overflow: 'hidden',
+    marginBottom: Spacing.three,
   },
   listCover: {
     width: 68,
-    height: 98,
-    borderRadius: Spacing.one,
   },
   listCardBody: {
     flex: 1,
     minWidth: 0,
     gap: 3,
+    paddingVertical: Spacing.two,
+    paddingRight: Spacing.three,
   },
   listCardDescription: {
     lineHeight: 17,
@@ -1110,6 +1115,8 @@ const styles = StyleSheet.create({
   listCardIndicators: {
     alignItems: 'flex-end',
     gap: Spacing.one,
+    paddingVertical: Spacing.two,
+    paddingRight: Spacing.three,
   },
   listRatingBadge: {
     flexDirection: 'row',
