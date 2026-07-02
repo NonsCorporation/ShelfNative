@@ -104,6 +104,10 @@ const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 
 const SORT_ASC_ICON = { ios: 'arrow.up' as const, android: 'arrow_upward' as const, web: 'arrow_upward' as const };
 const SORT_DESC_ICON = { ios: 'arrow.down' as const, android: 'arrow_downward' as const, web: 'arrow_downward' as const };
 
+// Matches nons-library's grid/list view toggle (IoGridOutline/IoListOutline).
+const GRID_VIEW_ICON = { ios: 'square.grid.2x2' as const, android: 'grid_view' as const, web: 'grid_view' as const };
+const LIST_VIEW_ICON = { ios: 'list.bullet' as const, android: 'view_list' as const, web: 'view_list' as const };
+
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'added', label: 'Recently added' },
   { value: 'rating', label: 'Rating' },
@@ -224,6 +228,55 @@ function IconToggle({
   );
 }
 
+// List-view row, mirroring nons-library's MediaCard list layout
+// (MediaCard.tsx:146-274): a small thumbnail, then type/year/status on one
+// line, title, byline — and rating/reviewed indicators on the right.
+function ListCard({ item, rating }: { item: ShelfItem; rating?: RatingInfo }) {
+  const theme = useTheme();
+  const rated = (rating?.value ?? 0) > 0;
+  const reviewed = !!rating?.review?.trim();
+
+  return (
+    <ThemedView type="backgroundElement" style={styles.listCard}>
+      <Image
+        source={item.media.cover_url ? { uri: item.media.cover_url } : undefined}
+        style={[styles.listCover, { backgroundColor: theme.backgroundSelected }]}
+        contentFit="cover"
+      />
+      <View style={styles.listCardBody}>
+        <View style={styles.listCardMetaRow}>
+          <SymbolView name={TYPE_SYMBOL[item.media.type]} tintColor={theme.textSecondary} size={12} />
+          <Text style={[styles.listCardMetaText, { color: theme.textSecondary }]}>{item.media.year ?? '—'}</Text>
+          <View style={[styles.listStatusPill, { backgroundColor: `${STATUS_COLOR[item.status]}22` }]}>
+            <Text style={[styles.listStatusPillText, { color: STATUS_COLOR[item.status] }]}>
+              {statusLabel(item.status, item.media.type)}
+            </Text>
+          </View>
+        </View>
+        <ThemedText type="smallBold" numberOfLines={1} style={styles.listCardTitle}>
+          {item.media.title}
+        </ThemedText>
+        {creatorLine(item.media) && (
+          <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+            {creatorLine(item.media)}
+          </ThemedText>
+        )}
+      </View>
+      {(rated || reviewed) && (
+        <View style={styles.listCardIndicators}>
+          {rated && (
+            <View style={styles.listRatingBadge}>
+              <SymbolView name={RATED_ICON} tintColor={theme.text} size={12} />
+              <Text style={[styles.listRatingText, { color: theme.text }]}>{(rating!.value / 2).toFixed(1)}</Text>
+            </View>
+          )}
+          {reviewed && <SymbolView name={REVIEWED_ICON} tintColor={theme.textSecondary} size={14} />}
+        </View>
+      )}
+    </ThemedView>
+  );
+}
+
 // wrap: lays chips out over multiple lines instead of horizontal scroll —
 // used for the Shelf row, since "Did not finish" pushes it past one line.
 function FilterRow({ children, wrap = false }: { children: ReactNode; wrap?: boolean }) {
@@ -270,6 +323,7 @@ export default function LibraryScreen() {
   const [sortKey, setSortKey] = useState<SortKey>('added');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const [view, setView] = useState<'grid' | 'list'>('grid');
 
   const toggleType = useCallback((type: MediaType) => {
     setSelectedTypes((prev) => {
@@ -400,16 +454,16 @@ export default function LibraryScreen() {
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <FlatList
-          key={columns}
+          key={`${view}-${columns}`}
           data={filteredItems}
-          numColumns={columns}
+          numColumns={view === 'grid' ? columns : 1}
           keyExtractor={(item) => String(item.id)}
           style={styles.list}
           contentContainerStyle={[
             styles.listContent,
             { paddingHorizontal: horizontalPadding, paddingBottom: BottomTabInset + Spacing.three },
           ]}
-          columnWrapperStyle={columns > 1 ? { gap } : undefined}
+          columnWrapperStyle={view === 'grid' && columns > 1 ? { gap } : undefined}
           ListHeaderComponent={
             <View style={styles.toolbar}>
               <ThemedText type="subtitle" style={styles.header}>
@@ -522,6 +576,28 @@ export default function LibraryScreen() {
                     size={16}
                   />
                 </Pressable>
+
+                {/* Grid/list view toggle, matching nons-library's IoGridOutline/IoListOutline switch. */}
+                <View style={[styles.viewToggleGroup, { borderColor: theme.backgroundElement }]}>
+                  <Pressable
+                    onPress={() => setView('grid')}
+                    style={[styles.viewToggleButton, view === 'grid' && { backgroundColor: theme.backgroundSelected }]}>
+                    <SymbolView
+                      name={GRID_VIEW_ICON}
+                      tintColor={view === 'grid' ? theme.text : theme.textSecondary}
+                      size={16}
+                    />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setView('list')}
+                    style={[styles.viewToggleButton, view === 'list' && { backgroundColor: theme.backgroundSelected }]}>
+                    <SymbolView
+                      name={LIST_VIEW_ICON}
+                      tintColor={view === 'list' ? theme.text : theme.textSecondary}
+                      size={16}
+                    />
+                  </Pressable>
+                </View>
               </View>
             </View>
           }
@@ -547,44 +623,48 @@ export default function LibraryScreen() {
               </ThemedText>
             )
           }
-          renderItem={({ item }) => (
-            <ThemedView type="backgroundElement" style={[styles.card, { width: cardWidth }]}>
-              <View style={styles.coverWrap}>
-                <Image
-                  source={item.media.cover_url ? { uri: item.media.cover_url } : undefined}
-                  style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}
-                  contentFit="cover"
-                />
+          renderItem={({ item }) =>
+            view === 'list' ? (
+              <ListCard item={item} rating={ratings.get(item.media_id)} />
+            ) : (
+              <ThemedView type="backgroundElement" style={[styles.card, { width: cardWidth }]}>
+                <View style={styles.coverWrap}>
+                  <Image
+                    source={item.media.cover_url ? { uri: item.media.cover_url } : undefined}
+                    style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}
+                    contentFit="cover"
+                  />
 
-                {/* Status (top-left), e.g. "Want to read" / "Watching". */}
-                <View style={[styles.statusBadge, { backgroundColor: `${STATUS_COLOR[item.status]}d0` }]}>
-                  <Text style={styles.statusBadgeText}>{statusLabel(item.status, item.media.type)}</Text>
-                </View>
-
-                {/* Media type (top-right). */}
-                <View style={styles.typeBadge}>
-                  <SymbolView name={TYPE_SYMBOL[item.media.type]} tintColor="#ffffff" size={14} />
-                </View>
-
-                {item.media.year ? (
-                  <View style={styles.yearBadge}>
-                    <Text style={styles.yearBadgeText}>{item.media.year}</Text>
+                  {/* Status (top-left), e.g. "Want to read" / "Watching". */}
+                  <View style={[styles.statusBadge, { backgroundColor: `${STATUS_COLOR[item.status]}d0` }]}>
+                    <Text style={styles.statusBadgeText}>{statusLabel(item.status, item.media.type)}</Text>
                   </View>
-                ) : null}
-              </View>
 
-              <View style={styles.cardBody}>
-                <ThemedText type="smallBold" numberOfLines={2} style={styles.cardTitle}>
-                  {item.media.title}
-                </ThemedText>
-                {creatorLine(item.media) && (
-                  <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                    {creatorLine(item.media)}
+                  {/* Media type (top-right). */}
+                  <View style={styles.typeBadge}>
+                    <SymbolView name={TYPE_SYMBOL[item.media.type]} tintColor="#ffffff" size={14} />
+                  </View>
+
+                  {item.media.year ? (
+                    <View style={styles.yearBadge}>
+                      <Text style={styles.yearBadgeText}>{item.media.year}</Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                <View style={styles.cardBody}>
+                  <ThemedText type="smallBold" numberOfLines={2} style={styles.cardTitle}>
+                    {item.media.title}
                   </ThemedText>
-                )}
-              </View>
-            </ThemedView>
-          )}
+                  {creatorLine(item.media) && (
+                    <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                      {creatorLine(item.media)}
+                    </ThemedText>
+                  )}
+                </View>
+              </ThemedView>
+            )
+          }
         />
       </SafeAreaView>
 
@@ -740,6 +820,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  viewToggleGroup: {
+    flexDirection: 'row',
+    borderWidth: 1,
+    borderRadius: Spacing.three,
+    padding: 2,
+    gap: 2,
+  },
+  viewToggleButton: {
+    width: 28,
+    height: 28,
+    borderRadius: Spacing.two,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.4)',
@@ -827,5 +921,57 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.9)',
     fontSize: 10,
     fontWeight: '500',
+  },
+  listCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    borderRadius: Spacing.two,
+    padding: Spacing.two,
+    marginBottom: Spacing.two,
+  },
+  listCover: {
+    width: 56,
+    height: 80,
+    borderRadius: Spacing.one,
+  },
+  listCardBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  listCardMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+  },
+  listCardMetaText: {
+    fontSize: 11,
+  },
+  listStatusPill: {
+    borderRadius: Spacing.four,
+    paddingHorizontal: Spacing.one + 2,
+    paddingVertical: 1,
+    marginLeft: 2,
+  },
+  listStatusPillText: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  listCardTitle: {
+    lineHeight: 18,
+  },
+  listCardIndicators: {
+    alignItems: 'flex-end',
+    gap: Spacing.one,
+  },
+  listRatingBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  listRatingText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
 });
