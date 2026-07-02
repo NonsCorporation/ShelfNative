@@ -36,6 +36,7 @@ interface Media {
   director?: string;
   year?: number;
   cover_url?: string;
+  pages?: number;
 }
 
 interface ShelfItem {
@@ -60,6 +61,21 @@ interface Collection {
 interface RatingInfo {
   value: number;
   review: string;
+}
+
+// Mirrors nons-library's ItemProgress (MediaCard.tsx) — a book's current page
+// (from /api/activity/progress) or a series' watched/total episodes (from
+// /api/media/:id/episodes), shown only for "active" items.
+interface ItemProgress {
+  label: string;
+  pct: number;
+}
+
+// Mirrors nons-library's ReadDates (libraryService.ts) — from
+// /api/activity/read-dates. 0 = unset.
+interface ReadDatesInfo {
+  startedAt: number;
+  finishedAt: number;
 }
 
 // Matches nons-library's STATUS_COLOR (src/lib/shelf.ts) so a status reads the
@@ -131,6 +147,13 @@ function statusLabel(status: ShelfStatus, type: MediaType): string {
     case 'dnf':
       return 'Did not finish';
   }
+}
+
+// Mirrors nons-library's shortDate (MediaCard.tsx), adapted for unix-seconds
+// timestamps (what /api/activity/read-dates returns) rather than an ISO string.
+function shortDate(unixSeconds: number): string {
+  const d = new Date(unixSeconds * 1000);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
 // Books credit an author, movies/series a director — nons-library's Media
@@ -231,7 +254,17 @@ function IconToggle({
 // List-view row, mirroring nons-library's MediaCard list layout
 // (MediaCard.tsx:146-274): a small thumbnail, then type/year/status on one
 // line, title, byline — and rating/reviewed indicators on the right.
-function ListCard({ item, rating }: { item: ShelfItem; rating?: RatingInfo }) {
+function ListCard({
+  item,
+  rating,
+  progress,
+  dates,
+}: {
+  item: ShelfItem;
+  rating?: RatingInfo;
+  progress?: ItemProgress;
+  dates?: ReadDatesInfo;
+}) {
   const theme = useTheme();
   const rated = (rating?.value ?? 0) > 0;
   const reviewed = !!rating?.review?.trim();
@@ -259,6 +292,31 @@ function ListCard({ item, rating }: { item: ShelfItem; rating?: RatingInfo }) {
         {creatorLine(item.media) && (
           <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
             {creatorLine(item.media)}
+          </ThemedText>
+        )}
+
+        {/* Real reading/watching progress for active items (page/episode count
+            from nons-library's activity + episode endpoints), not a made-up bar. */}
+        {item.status === 'active' && progress && (
+          <View style={styles.progressWrap}>
+            <View style={styles.progressLabelRow}>
+              <Text style={[styles.progressLabelText, { color: theme.textSecondary }]}>{progress.label}</Text>
+              {progress.pct > 0 && <Text style={styles.progressPctText}>{progress.pct}%</Text>}
+            </View>
+            {progress.pct > 0 && (
+              <View style={[styles.progressTrack, { backgroundColor: theme.backgroundSelected }]}>
+                <View style={[styles.progressFill, { width: `${progress.pct}%` }]} />
+              </View>
+            )}
+          </View>
+        )}
+
+        {/* Started–ended dates for finished items. */}
+        {item.status === 'done' && !!dates?.finishedAt && (
+          <ThemedText type="small" themeColor="textSecondary" style={styles.datesText}>
+            {dates.startedAt
+              ? `${shortDate(dates.startedAt)} – ${shortDate(dates.finishedAt)}`
+              : `Finished ${shortDate(dates.finishedAt)}`}
           </ThemedText>
         )}
       </View>
@@ -308,6 +366,8 @@ export default function LibraryScreen() {
   const [items, setItems] = useState<ShelfItem[] | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [ratings, setRatings] = useState<Map<number, RatingInfo>>(new Map());
+  const [progressMap, setProgressMap] = useState<Map<number, ItemProgress>>(new Map());
+  const [finishedDatesMap, setFinishedDatesMap] = useState<Map<number, ReadDatesInfo>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -384,6 +444,78 @@ export default function LibraryScreen() {
       })();
     }
   }, [isAuthenticated, load]);
+
+  // Real per-item progress/dates for the list view — mirrors nons-library's
+  // own effect (Library.tsx:139-171): one request per active book/series item
+  // (page count or watched-episode count) and per finished item (read dates).
+  // Movies are excluded from progress, same as web — there's no "page" or
+  // "episode" concept for a single film, just watched/not-watched.
+  useEffect(() => {
+    if (!items) return;
+    let cancelled = false;
+    const active = items.filter((i) => i.status === 'active' && (i.media.type === 'book' || i.media.type === 'series'));
+    const done = items.filter((i) => i.status === 'done');
+
+    (async () => {
+      const [progressResults, dateResults] = await Promise.all([
+        Promise.all(
+          active.map(async (i): Promise<[number, ItemProgress | null]> => {
+            try {
+              if (i.media.type === 'book') {
+                const res = await libraryFetch(`/api/activity/progress?media_id=${i.media_id}`);
+                if (!res.ok) return [i.media_id, null];
+                const data = await res.json();
+                const page = data.items?.[0]?.page ?? 0;
+                if (!page) return [i.media_id, null];
+                const total = i.media.pages ?? 0;
+                const pct =
+                  total > 0 ? Math.min(100, Math.round((page / total) * 100)) : (data.items?.[0]?.progress_pct ?? 0);
+                return [i.media_id, { label: total > 0 ? `page ${page}/${total}` : `page ${page}`, pct }];
+              }
+              const res = await libraryFetch(`/api/media/${i.media_id}/episodes`);
+              if (!res.ok) return [i.media_id, null];
+              const data = await res.json();
+              const watched = data.watched_count ?? 0;
+              if (!watched) return [i.media_id, null];
+              const total = data.total ?? 0;
+              const pct = total > 0 ? Math.min(100, Math.round((watched / total) * 100)) : 0;
+              return [i.media_id, { label: total > 0 ? `ep ${watched}/${total}` : `ep ${watched}`, pct }];
+            } catch {
+              return [i.media_id, null];
+            }
+          })
+        ),
+        Promise.all(
+          done.map(async (i): Promise<[number, ReadDatesInfo | null]> => {
+            try {
+              const res = await libraryFetch(`/api/activity/read-dates?media_id=${i.media_id}`);
+              if (!res.ok) return [i.media_id, null];
+              const data = await res.json();
+              const finishedAt = typeof data.finished_at === 'number' ? data.finished_at : 0;
+              if (!finishedAt) return [i.media_id, null];
+              const startedAt = typeof data.started_at === 'number' ? data.started_at : 0;
+              return [i.media_id, { startedAt, finishedAt }];
+            } catch {
+              return [i.media_id, null];
+            }
+          })
+        ),
+      ]);
+      if (cancelled) return;
+
+      const pMap = new Map<number, ItemProgress>();
+      for (const [id, p] of progressResults) if (p) pMap.set(id, p);
+      setProgressMap(pMap);
+
+      const dMap = new Map<number, ReadDatesInfo>();
+      for (const [id, d] of dateResults) if (d) dMap.set(id, d);
+      setFinishedDatesMap(dMap);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [items]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -625,7 +757,12 @@ export default function LibraryScreen() {
           }
           renderItem={({ item }) =>
             view === 'list' ? (
-              <ListCard item={item} rating={ratings.get(item.media_id)} />
+              <ListCard
+                item={item}
+                rating={ratings.get(item.media_id)}
+                progress={progressMap.get(item.media_id)}
+                dates={finishedDatesMap.get(item.media_id)}
+              />
             ) : (
               <ThemedView type="backgroundElement" style={[styles.card, { width: cardWidth }]}>
                 <View style={styles.coverWrap}>
@@ -973,5 +1110,35 @@ const styles = StyleSheet.create({
   listRatingText: {
     fontSize: 13,
     fontWeight: '600',
+  },
+  progressWrap: {
+    marginTop: 4,
+    gap: 3,
+  },
+  progressLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  progressLabelText: {
+    fontSize: 11,
+  },
+  progressPctText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#3c87f7',
+  },
+  progressTrack: {
+    height: 3,
+    borderRadius: 2,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 2,
+    backgroundColor: '#3c87f7',
+  },
+  datesText: {
+    marginTop: 4,
   },
 });
