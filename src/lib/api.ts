@@ -32,6 +32,12 @@ function resolveBaseUrl(configured: string | undefined, port: number): string {
 export const NONS_API_URL = resolveBaseUrl(process.env.EXPO_PUBLIC_NONS_API_URL, 8080);
 export const LIBRARY_API_URL = resolveBaseUrl(process.env.EXPO_PUBLIC_LIBRARY_API_URL, 8081);
 
+// nons-client — the hosted login/signup page. shelf-native has no login form
+// of its own: it opens this in a system browser tab (see auth-context.tsx)
+// the same way it opens Google's consent screen, and gets handed a one-time
+// token back through a deep link once the browser-side login completes.
+export const NONS_LOGIN_URL = resolveBaseUrl(process.env.EXPO_PUBLIC_NONS_LOGIN_URL, 3000);
+
 // Deduped across concurrent 401s — several screens can hit an expired token
 // at once, and without this they'd each fire their own /api/auth/refresh
 // simultaneously.

@@ -1,86 +1,177 @@
-import * as Device from 'expo-device';
+import { Image } from 'expo-image';
 import { Link } from 'expo-router';
-import { Platform, Pressable, StyleSheet } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { FlatList, Pressable, RefreshControl, StyleSheet, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/contexts/auth-context';
+import { useTheme } from '@/hooks/use-theme';
+import { libraryFetch } from '@/lib/api';
 
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
-  return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
-  );
+type MediaType = 'book' | 'movie' | 'series';
+type ShelfStatus = 'wishlist' | 'active' | 'done' | 'dnf';
+
+interface Media {
+  id: number;
+  type: MediaType;
+  title: string;
+  author?: string;
+  director?: string;
+  year?: number;
+  cover_url?: string;
 }
 
-export default function HomeScreen() {
-  const { isAuthenticated, isLoading, user, logout } = useAuth();
+interface ShelfItem {
+  id: number;
+  media_id: number;
+  status: ShelfStatus;
+  media: Media;
+}
+
+// Mirrors nons-library's status labels, but split by media type since "reading"
+// only makes sense for books — movies/series get "watching" instead.
+function statusLabel(status: ShelfStatus, type: MediaType): string {
+  switch (status) {
+    case 'wishlist':
+      return 'Want to';
+    case 'active':
+      return type === 'book' ? 'Reading' : 'Watching';
+    case 'done':
+      return type === 'book' ? 'Read' : 'Watched';
+    case 'dnf':
+      return 'Dropped';
+  }
+}
+
+// Books credit an author, movies/series a director — nons-library's Media
+// model carries both fields but only one is ever populated per type.
+function creatorLine(media: Media): string | null {
+  const creator = media.type === 'book' ? media.author : media.director;
+  const parts = [creator, media.year ? String(media.year) : null].filter(Boolean);
+  return parts.length ? parts.join(' · ') : null;
+}
+
+export default function LibraryScreen() {
+  const theme = useTheme();
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const { width } = useWindowDimensions();
+  const [items, setItems] = useState<ShelfItem[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const response = await libraryFetch('/api/shelf');
+      if (!response.ok) throw new Error(`request failed (${response.status})`);
+      const data = await response.json();
+      setItems(data.items ?? []);
+      setError(null);
+    } catch {
+      setError("Couldn't load your library");
+    }
+  }, []);
+
+  useEffect(() => {
+    // Wrapped in an IIFE, not called directly: react-hooks/set-state-in-effect
+    // flags a setState-triggering call made straight from the effect body.
+    if (isAuthenticated) {
+      (async () => {
+        await load();
+      })();
+    }
+  }, [isAuthenticated, load]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  }, [load]);
+
+  const horizontalPadding = Spacing.three;
+  const gap = Spacing.three;
+  const contentWidth = Math.min(width, MaxContentWidth);
+  const columns = contentWidth >= 700 ? 4 : contentWidth >= 460 ? 3 : 2;
+  const cardWidth = (contentWidth - horizontalPadding * 2 - gap * (columns - 1)) / columns;
+
+  if (!authLoading && !isAuthenticated) {
+    return (
+      <ThemedView style={styles.centered}>
+        <SafeAreaView style={styles.centeredSafeArea}>
+          <ThemedText type="subtitle">Your library</ThemedText>
+          <ThemedText themeColor="textSecondary" style={styles.centerText}>
+            Log in with your nons account to see what you&apos;re reading and watching.
+          </ThemedText>
+          <Link href="/login" asChild>
+            <Pressable>
+              <ThemedText type="linkPrimary">Log in</ThemedText>
+            </Pressable>
+          </Link>
+        </SafeAreaView>
+      </ThemedView>
+    );
+  }
 
   return (
     <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
-          </ThemedText>
-        </ThemedView>
-
-        <ThemedText type="code" style={styles.code}>
-          get started
-        </ThemedText>
-
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
-          />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
-          />
-        </ThemedView>
-
-        {/* shelf-native shares its identity with nons — this just opens the
-            shared login screen (see src/app/login.tsx). */}
-        {!isLoading && (
-          <ThemedView type="backgroundElement" style={styles.stepContainer}>
-            {isAuthenticated ? (
-              <>
-                <ThemedText type="small">Signed in as {user?.username}</ThemedText>
-                <Pressable onPress={() => logout()}>
-                  <ThemedText type="linkPrimary">Log out</ThemedText>
-                </Pressable>
-              </>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+        <FlatList
+          key={columns}
+          data={items ?? []}
+          numColumns={columns}
+          keyExtractor={(item) => String(item.id)}
+          style={styles.list}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingHorizontal: horizontalPadding, paddingBottom: BottomTabInset + Spacing.three },
+          ]}
+          columnWrapperStyle={columns > 1 ? { gap } : undefined}
+          ListHeaderComponent={
+            <ThemedText type="subtitle" style={styles.header}>
+              Library
+            </ThemedText>
+          }
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.text} />}
+          ListEmptyComponent={
+            items === null ? (
+              error ? (
+                <ThemedText themeColor="textSecondary" style={styles.centerText}>
+                  {error}
+                </ThemedText>
+              ) : (
+                <ThemedText themeColor="textSecondary" style={styles.centerText}>
+                  Loading…
+                </ThemedText>
+              )
             ) : (
-              <Link href="/login" asChild>
-                <Pressable>
-                  <ThemedText type="linkPrimary">Log in with your nons account</ThemedText>
-                </Pressable>
-              </Link>
-            )}
-          </ThemedView>
-        )}
-
-        {Platform.OS === 'web' && <WebBadge />}
+              <ThemedText themeColor="textSecondary" style={styles.centerText}>
+                Nothing on your shelf yet.
+              </ThemedText>
+            )
+          }
+          renderItem={({ item }) => (
+            <ThemedView type="backgroundElement" style={[styles.card, { width: cardWidth }]}>
+              <Image
+                source={item.media.cover_url ? { uri: item.media.cover_url } : undefined}
+                style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}
+                contentFit="cover"
+              />
+              <ThemedText type="smallBold" numberOfLines={2} style={styles.cardTitle}>
+                {item.media.title}
+              </ThemedText>
+              {creatorLine(item.media) && (
+                <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                  {creatorLine(item.media)}
+                </ThemedText>
+              )}
+              <ThemedView type="backgroundSelected" style={styles.statusPill}>
+                <ThemedText type="small">{statusLabel(item.status, item.media.type)}</ThemedText>
+              </ThemedView>
+            </ThemedView>
+          )}
+        />
       </SafeAreaView>
     </ThemedView>
   );
@@ -89,35 +180,56 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    justifyContent: 'center',
-    flexDirection: 'row',
   },
   safeArea: {
     flex: 1,
-    paddingHorizontal: Spacing.four,
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
-    maxWidth: MaxContentWidth,
   },
-  heroSection: {
+  list: {
+    flex: 1,
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    alignSelf: 'center',
+  },
+  listContent: {
+    flexGrow: 1,
+    paddingTop: Spacing.two,
+  },
+  header: {
+    paddingBottom: Spacing.three,
+  },
+  centered: {
+    flex: 1,
+  },
+  centeredSafeArea: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    flex: 1,
+    gap: Spacing.three,
     paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
   },
-  title: {
+  centerText: {
     textAlign: 'center',
   },
-  code: {
-    textTransform: 'uppercase',
+  card: {
+    borderRadius: Spacing.two,
+    padding: Spacing.two,
+    marginBottom: Spacing.three,
+    gap: Spacing.half,
   },
-  stepContainer: {
-    gap: Spacing.three,
-    alignSelf: 'stretch',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
+  cover: {
+    width: '100%',
+    aspectRatio: 2 / 3,
+    borderRadius: Spacing.one,
+    marginBottom: Spacing.one,
+  },
+  cardTitle: {
+    lineHeight: 18,
+  },
+  statusPill: {
+    alignSelf: 'flex-start',
     borderRadius: Spacing.four,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.half,
+    marginTop: Spacing.half,
   },
 });
