@@ -20,7 +20,7 @@ import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { libraryFetch } from '@/lib/api';
-import { creatorLine, MediaType, NONS_PRIMARY, ShelfStatus, STATUS_COLOR, TYPE_SYMBOL } from '@/lib/media';
+import { creatorLine, MediaType, NONS_PRIMARY, shelfOptionLabel, ShelfStatus, STATUS_COLOR, TYPE_SYMBOL } from '@/lib/media';
 
 const BACK_ICON = { ios: 'chevron.left' as const, android: 'arrow_back' as const, web: 'arrow_back' as const };
 const CHEVRON_DOWN_ICON = { ios: 'chevron.down' as const, android: 'expand_more' as const, web: 'expand_more' as const };
@@ -31,22 +31,6 @@ const CLOSE_ICON = { ios: 'xmark' as const, android: 'close' as const, web: 'clo
 const PROGRESS_ICON = { ios: 'chart.line.uptrend.xyaxis' as const, android: 'trending_up' as const, web: 'trending_up' as const };
 
 const STATUS_ORDER: ShelfStatus[] = ['wishlist', 'active', 'done', 'dnf'];
-
-// Matches nons-library's ShelfStatusBar.tsx local statusOptions labels — a
-// slightly different, more "actionable" wording ("Already read") than the
-// compact statusLabel() used on library cards ("Read").
-function shelfOptionLabel(status: ShelfStatus, isBook: boolean): string {
-  switch (status) {
-    case 'wishlist':
-      return isBook ? 'Want to read' : 'Want to watch';
-    case 'active':
-      return isBook ? 'Reading' : 'Watching';
-    case 'done':
-      return isBook ? 'Already read' : 'Already watched';
-    case 'dnf':
-      return 'Did not finish';
-  }
-}
 
 interface Collection {
   id: number;

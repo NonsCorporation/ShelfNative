@@ -49,3 +49,20 @@ export function creatorLine(media: { type: MediaType; author?: string; director?
   const parts = [creator, media.year ? String(media.year) : null].filter(Boolean);
   return parts.length ? parts.join(' · ') : null;
 }
+
+// Mirrors nons-library's ShelfStatusBar.tsx local statusOptions labels — a
+// slightly different, more "actionable" wording ("Already read") than the
+// compact statusLabel() above ("Read"). Used by the media detail page's
+// status pill/sheet and the activity card's "your shelf" quick-glance button.
+export function shelfOptionLabel(status: ShelfStatus, isBook: boolean): string {
+  switch (status) {
+    case 'wishlist':
+      return isBook ? 'Want to read' : 'Want to watch';
+    case 'active':
+      return isBook ? 'Reading' : 'Watching';
+    case 'done':
+      return isBook ? 'Already read' : 'Already watched';
+    case 'dnf':
+      return 'Did not finish';
+  }
+}

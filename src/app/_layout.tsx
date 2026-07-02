@@ -3,26 +3,43 @@ import * as SplashScreen from 'expo-splash-screen';
 import { useColorScheme } from 'react-native';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import { AuthProvider } from '@/contexts/auth-context';
+import { AuthProvider, useAuth } from '@/contexts/auth-context';
 
 SplashScreen.preventAutoHideAsync();
 
 // shelf-native has no account system of its own — it shares the nons SSO
-// identity (see contexts/auth-context.tsx). For now the tab navigator stays
-// the default screen regardless of auth state; "login" is just another
-// pushable route (presented as a modal) rather than a hard gate in front of
-// the whole app.
+// identity (see contexts/auth-context.tsx). Stack.Protected hard-gates the
+// tabs + media pages behind isAuthenticated: logging out unmounts them
+// (and expo-router redirects away automatically, since the current route is
+// no longer in the guarded set), landing on login as the only reachable
+// screen instead of leaving the tab bar/shell visible underneath.
+function RootNavigator() {
+  const { isAuthenticated, isLoading } = useAuth();
+  // Nothing to render yet — the initial /api/auth/me check hasn't resolved,
+  // so we don't know which branch to mount. AnimatedSplashOverlay (above,
+  // outside this component) covers this brief window visually.
+  if (isLoading) return null;
+
+  return (
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Protected guard={isAuthenticated}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="media/[id]" />
+      </Stack.Protected>
+      <Stack.Protected guard={!isAuthenticated}>
+        <Stack.Screen name="login" />
+      </Stack.Protected>
+    </Stack>
+  );
+}
+
 export default function RootLayout() {
   const colorScheme = useColorScheme();
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <AnimatedSplashOverlay />
       <AuthProvider>
-        <Stack screenOptions={{ headerShown: false }}>
-          <Stack.Screen name="(tabs)" />
-          <Stack.Screen name="login" options={{ presentation: 'modal' }} />
-          <Stack.Screen name="media/[id]" />
-        </Stack>
+        <RootNavigator />
       </AuthProvider>
     </ThemeProvider>
   );
