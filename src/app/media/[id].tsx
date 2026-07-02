@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image as RNImage, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
@@ -38,9 +38,14 @@ export default function MediaDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const theme = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
   const [media, setMedia] = useState<MediaDetail | null>(null);
   const [shelfStatus, setShelfStatus] = useState<ShelfStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The actual cover's own proportions (most aren't a clean 2:3), fetched via
+  // getSize before render so the box is right from the start instead of
+  // jumping once the image loads. Falls back to 2:3 until then / on error.
+  const [coverRatio, setCoverRatio] = useState(2 / 3);
 
   const load = useCallback(async () => {
     try {
@@ -68,12 +73,32 @@ export default function MediaDetailScreen() {
     })();
   }, [load]);
 
+  useEffect(() => {
+    if (!media?.cover_url) return;
+    let cancelled = false;
+    RNImage.getSize(
+      media.cover_url,
+      (width, height) => {
+        if (!cancelled && width > 0 && height > 0) setCoverRatio(width / height);
+      },
+      () => {} // keep the 2:3 fallback if the size lookup fails
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [media?.cover_url]);
+
   const genres = media?.genres
     ? media.genres
         .split(',')
         .map((g) => g.trim())
         .filter(Boolean)
     : [];
+
+  // Fills most of the screen width (minus the scroll content's own side
+  // padding) rather than a fixed narrow box, capped so it doesn't sprawl on
+  // large/tablet screens.
+  const coverWidth = Math.min(windowWidth - Spacing.four * 2, 340);
 
   return (
     <ThemedView style={styles.container}>
@@ -88,7 +113,7 @@ export default function MediaDetailScreen() {
           </View>
         ) : (
           <ScrollView contentContainerStyle={styles.scrollContent}>
-            <View style={styles.coverWrap}>
+            <View style={[styles.coverWrap, { width: coverWidth, aspectRatio: coverRatio }]}>
               <Image
                 source={media.cover_url ? { uri: media.cover_url } : undefined}
                 style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}
@@ -178,9 +203,6 @@ const styles = StyleSheet.create({
     paddingBottom: Spacing.six,
   },
   coverWrap: {
-    width: '100%',
-    maxWidth: 220,
-    aspectRatio: 2 / 3,
     borderRadius: Spacing.three,
     overflow: 'hidden',
     marginTop: Spacing.two,
