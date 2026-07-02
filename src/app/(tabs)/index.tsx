@@ -1,8 +1,18 @@
 import { Image } from 'expo-image';
 import { Link } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  FlatList,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
@@ -14,6 +24,8 @@ import { libraryFetch } from '@/lib/api';
 
 type MediaType = 'book' | 'movie' | 'series';
 type ShelfStatus = 'wishlist' | 'active' | 'done' | 'dnf';
+type SortKey = 'added' | 'rating' | 'title' | 'year' | 'finished';
+type SortDir = 'asc' | 'desc';
 
 interface Media {
   id: number;
@@ -29,7 +41,16 @@ interface ShelfItem {
   id: number;
   media_id: number;
   status: ShelfStatus;
+  created_at: number;
+  finished_at: number;
+  collection_ids?: number[];
   media: Media;
+}
+
+interface Collection {
+  id: number;
+  name: string;
+  count: number;
 }
 
 // Matches nons-library's STATUS_COLOR (src/lib/shelf.ts) so a status reads the
@@ -49,6 +70,29 @@ const TYPE_SYMBOL: Record<MediaType, { ios: 'book.closed' | 'film' | 'tv'; andro
   movie: { ios: 'film', android: 'movie', web: 'movie' },
   series: { ios: 'tv', android: 'tv', web: 'tv' },
 };
+
+const TYPE_OPTIONS: { value: 'all' | MediaType; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'book', label: 'Books' },
+  { value: 'movie', label: 'Movies' },
+  { value: 'series', label: 'Series' },
+];
+
+const STATUS_OPTIONS: { value: 'all' | ShelfStatus; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'wishlist', label: 'Want to' },
+  { value: 'active', label: 'In progress' },
+  { value: 'done', label: 'Done' },
+  { value: 'dnf', label: 'Dropped' },
+];
+
+const SORT_OPTIONS: { value: SortKey; label: string }[] = [
+  { value: 'added', label: 'Recently added' },
+  { value: 'rating', label: 'Rating' },
+  { value: 'title', label: 'Title' },
+  { value: 'year', label: 'Year' },
+  { value: 'finished', label: 'Finished' },
+];
 
 // Mirrors nons-library's status labels (src/lib/shelf.ts statusLabel), split
 // by media type since "reading" only makes sense for books — movies/series
@@ -75,20 +119,106 @@ function creatorLine(media: Media): string | null {
   return parts.length ? parts.join(' · ') : null;
 }
 
+function compareItems(a: ShelfItem, b: ShelfItem, key: SortKey, ratings: Map<number, number>): number {
+  switch (key) {
+    case 'added':
+      return a.created_at - b.created_at;
+    case 'rating':
+      return (ratings.get(a.media_id) ?? 0) - (ratings.get(b.media_id) ?? 0);
+    case 'title':
+      return a.media.title.localeCompare(b.media.title);
+    case 'year':
+      return (a.media.year ?? 0) - (b.media.year ?? 0);
+    case 'finished':
+      return (a.finished_at ?? 0) - (b.finished_at ?? 0);
+  }
+}
+
+function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      style={[styles.chip, { backgroundColor: selected ? theme.text : theme.backgroundElement }]}>
+      <Text style={[styles.chipText, { color: selected ? theme.background : theme.text }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function FilterRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <View>
+      <ThemedText type="small" themeColor="textSecondary" style={styles.filterLabel}>
+        {label}
+      </ThemedText>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+        {children}
+      </ScrollView>
+    </View>
+  );
+}
+
+function StatItem({ label, value }: { label: string; value: number }) {
+  return (
+    <View style={styles.statItem}>
+      <ThemedText type="smallBold">{value}</ThemedText>
+      <ThemedText type="small" themeColor="textSecondary">
+        {label}
+      </ThemedText>
+    </View>
+  );
+}
+
 export default function LibraryScreen() {
   const theme = useTheme();
   const { isAuthenticated, isLoading: authLoading } = useAuth();
   const { width } = useWindowDimensions();
   const [items, setItems] = useState<ShelfItem[] | null>(null);
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const [ratings, setRatings] = useState<Map<number, number>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
+  const [query, setQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'all' | MediaType>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | ShelfStatus>('all');
+  const [ratedOnly, setRatedOnly] = useState(false);
+  const [collectionId, setCollectionId] = useState<number | null>(null);
+  const [sortKey, setSortKey] = useState<SortKey>('added');
+  const [sortDir, setSortDir] = useState<SortDir>('desc');
+
+  // Fetches everything in one go and filters/sorts client-side, same as
+  // nons-library's own Library screen — /api/shelf has no search/sort/type
+  // query params, only `status` and `collection_id`. Collections and ratings
+  // are supplementary (stats + the "Rated" filter): if either fails, degrade
+  // gracefully rather than blocking the whole screen on the shelf fetch.
   const load = useCallback(async () => {
     try {
-      const response = await libraryFetch('/api/shelf');
-      if (!response.ok) throw new Error(`request failed (${response.status})`);
-      const data = await response.json();
-      setItems(data.items ?? []);
+      const [shelfRes, collectionsRes, ratingsRes] = await Promise.all([
+        libraryFetch('/api/shelf'),
+        libraryFetch('/api/collections'),
+        libraryFetch('/api/ratings'),
+      ]);
+      if (!shelfRes.ok) throw new Error(`request failed (${shelfRes.status})`);
+      const shelfData = await shelfRes.json();
+      setItems(shelfData.items ?? []);
+
+      if (collectionsRes.ok) {
+        const collectionsData = await collectionsRes.json();
+        setCollections(collectionsData.collections ?? []);
+      }
+
+      if (ratingsRes.ok) {
+        const ratingsData = await ratingsRes.json();
+        const map = new Map<number, number>();
+        for (const r of ratingsData.items ?? []) {
+          if (typeof r.media_id === 'number') {
+            map.set(r.media_id, typeof r.rating === 'number' ? r.rating : 1);
+          }
+        }
+        setRatings(map);
+      }
+
       setError(null);
     } catch {
       setError("Couldn't load your library");
@@ -110,6 +240,40 @@ export default function LibraryScreen() {
     await load();
     setRefreshing(false);
   }, [load]);
+
+  // Stats always reflect the whole library, not the current filter view —
+  // matches nons-library's summary cards.
+  const stats = useMemo(() => {
+    const all = items ?? [];
+    return {
+      total: all.length,
+      books: all.filter((i) => i.media.type === 'book').length,
+      movies: all.filter((i) => i.media.type === 'movie').length,
+      series: all.filter((i) => i.media.type === 'series').length,
+      rated: all.filter((i) => ratings.has(i.media_id)).length,
+    };
+  }, [items, ratings]);
+
+  const filteredItems = useMemo(() => {
+    let list = items ?? [];
+    if (typeFilter !== 'all') list = list.filter((i) => i.media.type === typeFilter);
+    if (statusFilter !== 'all') list = list.filter((i) => i.status === statusFilter);
+    if (ratedOnly) list = list.filter((i) => ratings.has(i.media_id));
+    if (collectionId !== null) list = list.filter((i) => i.collection_ids?.includes(collectionId));
+
+    const q = query.trim().toLowerCase();
+    if (q) {
+      list = list.filter((i) => {
+        const creator = i.media.type === 'book' ? i.media.author : i.media.director;
+        return i.media.title.toLowerCase().includes(q) || (creator ? creator.toLowerCase().includes(q) : false);
+      });
+    }
+
+    return [...list].sort((a, b) => {
+      const cmp = compareItems(a, b, sortKey, ratings);
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [items, typeFilter, statusFilter, ratedOnly, collectionId, query, sortKey, sortDir, ratings]);
 
   const horizontalPadding = Spacing.three;
   const gap = Spacing.three;
@@ -140,7 +304,7 @@ export default function LibraryScreen() {
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <FlatList
           key={columns}
-          data={items ?? []}
+          data={filteredItems}
           numColumns={columns}
           keyExtractor={(item) => String(item.id)}
           style={styles.list}
@@ -150,9 +314,99 @@ export default function LibraryScreen() {
           ]}
           columnWrapperStyle={columns > 1 ? { gap } : undefined}
           ListHeaderComponent={
-            <ThemedText type="subtitle" style={styles.header}>
-              Library
-            </ThemedText>
+            <View style={styles.toolbar}>
+              <ThemedText type="subtitle" style={styles.header}>
+                Library
+              </ThemedText>
+
+              <View style={styles.statsRow}>
+                <StatItem label="Total" value={stats.total} />
+                <StatItem label="Books" value={stats.books} />
+                <StatItem label="Movies" value={stats.movies} />
+                <StatItem label="Series" value={stats.series} />
+                <StatItem label="Rated" value={stats.rated} />
+              </View>
+
+              <TextInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Search your library"
+                placeholderTextColor={theme.textSecondary}
+                style={[styles.searchInput, { backgroundColor: theme.backgroundElement, color: theme.text }]}
+              />
+
+              <FilterRow label="Type">
+                {TYPE_OPTIONS.map((opt) => (
+                  <Chip
+                    key={opt.value}
+                    label={opt.label}
+                    selected={typeFilter === opt.value}
+                    onPress={() => setTypeFilter(opt.value)}
+                  />
+                ))}
+              </FilterRow>
+
+              <FilterRow label="Shelf">
+                {STATUS_OPTIONS.map((opt) => (
+                  <Chip
+                    key={opt.value}
+                    label={opt.label}
+                    selected={statusFilter === opt.value}
+                    onPress={() => setStatusFilter(opt.value)}
+                  />
+                ))}
+                <Chip label="Rated" selected={ratedOnly} onPress={() => setRatedOnly((v) => !v)} />
+              </FilterRow>
+
+              {collections.length > 0 && (
+                <FilterRow label="Collection">
+                  <Chip label="All" selected={collectionId === null} onPress={() => setCollectionId(null)} />
+                  {collections.map((c) => (
+                    <Chip
+                      key={c.id}
+                      label={`${c.name} (${c.count})`}
+                      selected={collectionId === c.id}
+                      onPress={() => setCollectionId(c.id)}
+                    />
+                  ))}
+                </FilterRow>
+              )}
+
+              <View>
+                <ThemedText type="small" themeColor="textSecondary" style={styles.filterLabel}>
+                  Sort by
+                </ThemedText>
+                <View style={styles.sortRow}>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.chipRow}
+                    style={styles.sortScroll}>
+                    {SORT_OPTIONS.map((opt) => (
+                      <Chip
+                        key={opt.value}
+                        label={opt.label}
+                        selected={sortKey === opt.value}
+                        onPress={() => setSortKey(opt.value)}
+                      />
+                    ))}
+                  </ScrollView>
+                  <Pressable
+                    onPress={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                    style={[styles.sortDirButton, { backgroundColor: theme.backgroundElement }]}>
+                    <SymbolView
+                      name={
+                        sortDir === 'asc'
+                          ? { ios: 'arrow.up', android: 'arrow_upward', web: 'arrow_upward' }
+                          : { ios: 'arrow.down', android: 'arrow_downward', web: 'arrow_downward' }
+                      }
+                      tintColor={theme.text}
+                      size={16}
+                    />
+                  </Pressable>
+                </View>
+              </View>
+            </View>
           }
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.text} />}
           ListEmptyComponent={
@@ -166,9 +420,13 @@ export default function LibraryScreen() {
                   Loading…
                 </ThemedText>
               )
-            ) : (
+            ) : items.length === 0 ? (
               <ThemedText themeColor="textSecondary" style={styles.centerText}>
                 Nothing on your shelf yet.
+              </ThemedText>
+            ) : (
+              <ThemedText themeColor="textSecondary" style={styles.centerText}>
+                No items match your filters.
               </ThemedText>
             )
           }
@@ -234,7 +492,7 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.two,
   },
   header: {
-    paddingBottom: Spacing.three,
+    paddingBottom: Spacing.one,
   },
   centered: {
     flex: 1,
@@ -248,6 +506,56 @@ const styles = StyleSheet.create({
   },
   centerText: {
     textAlign: 'center',
+    paddingVertical: Spacing.four,
+  },
+  toolbar: {
+    gap: Spacing.three,
+    paddingBottom: Spacing.four,
+  },
+  statsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  statItem: {
+    alignItems: 'center',
+    gap: 2,
+  },
+  searchInput: {
+    borderRadius: Spacing.three,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+    fontSize: 14,
+  },
+  filterLabel: {
+    marginBottom: Spacing.one,
+  },
+  chipRow: {
+    gap: Spacing.two,
+    paddingRight: Spacing.three,
+  },
+  chip: {
+    borderRadius: Spacing.four,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one + 2,
+  },
+  chipText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  sortRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  sortScroll: {
+    flex: 1,
+  },
+  sortDirButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   card: {
     borderRadius: Spacing.two,
