@@ -37,6 +37,7 @@ interface Media {
   year?: number;
   cover_url?: string;
   pages?: number;
+  description?: string;
 }
 
 interface ShelfItem {
@@ -292,6 +293,11 @@ function ListCard({
         {creatorLine(item.media) && (
           <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
             {creatorLine(item.media)}
+          </ThemedText>
+        )}
+        {item.media.description && (
+          <ThemedText type="small" themeColor="textSecondary" numberOfLines={2} style={styles.listCardDescription}>
+            {item.media.description}
           </ThemedText>
         )}
 
@@ -1061,21 +1067,24 @@ const styles = StyleSheet.create({
   },
   listCard: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: Spacing.three,
     borderRadius: Spacing.two,
-    padding: Spacing.two,
+    padding: Spacing.three,
     marginBottom: Spacing.two,
   },
   listCover: {
-    width: 56,
-    height: 80,
+    width: 68,
+    height: 98,
     borderRadius: Spacing.one,
   },
   listCardBody: {
     flex: 1,
     minWidth: 0,
-    gap: 2,
+    gap: 3,
+  },
+  listCardDescription: {
+    lineHeight: 17,
   },
   listCardMetaRow: {
     flexDirection: 'row',
