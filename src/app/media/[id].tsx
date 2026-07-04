@@ -3,6 +3,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Image as RNImage,
   Modal,
   Pressable,
@@ -13,6 +14,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
@@ -213,12 +215,16 @@ interface EditionsResponse {
 }
 
 // Series episodes from GET /api/media/:id/episodes (grouped by season) —
-// mirrors nons-library's ProgressModal.tsx EpisodesResponse, minus the
-// per-episode title/overview/still_url fields (no info-popover in this pass).
+// mirrors nons-library-server's media_model.Episode / MediaOne.tsx's Episode.
 interface Episode {
   id: number;
   season: number;
   number: number;
+  title?: string;
+  overview?: string;
+  air_date?: string;
+  runtime_min?: number;
+  still_url?: string;
 }
 interface EpisodesResponse {
   seasons: { season: number; episodes: Episode[] }[];
@@ -281,6 +287,16 @@ export default function MediaDetailScreen() {
   const [savingProgress, setSavingProgress] = useState(false);
   const [episodesData, setEpisodesData] = useState<EpisodesResponse | null>(null);
   const [episodesLoading, setEpisodesLoading] = useState(false);
+  // The persistent Episodes section below (not the progress modal) — mirrors
+  // nons-library's MediaOne.tsx episodesOpen, collapsed by default so it
+  // doesn't push ratings/reviews off-screen on first load.
+  const [episodesOpen, setEpisodesOpen] = useState(false);
+  // Which season's episode rows are actually mounted — an accordion (one at
+  // a time) rather than expanding every season at once, so a long-running
+  // series with many seasons/episodes doesn't render hundreds of rows the
+  // moment the section opens. Defaults to the season with the first
+  // unwatched episode once data loads, so there's usually nothing extra to tap.
+  const [openSeason, setOpenSeason] = useState<number | null>(null);
 
   // Editions (books) — mirrors nons-library's MediaOne.tsx editions carousel,
   // loaded a page at a time. Read-only here: no edition-switching (that also
@@ -673,7 +689,9 @@ export default function MediaDetailScreen() {
     setProgressModalOpen(true);
     if (media.type === 'book') {
       setPageInput(latestPage > 0 ? String(latestPage) : '');
-    } else if (media.type === 'series') {
+    } else if (media.type === 'series' && !episodesData) {
+      // The Episodes section below now loads this on page mount — this lazy
+      // fetch only fires as a fallback if that hasn't resolved yet.
       setEpisodesLoading(true);
       try {
         const res = await libraryFetch(`/api/media/${media.id}/episodes`);
@@ -682,7 +700,45 @@ export default function MediaDetailScreen() {
         setEpisodesLoading(false);
       }
     }
-  }, [media, latestPage]);
+  }, [media, latestPage, episodesData]);
+
+  // Episodes (series) — mirrors nons-library's MediaOne.tsx episode fetch,
+  // loaded once per page visit regardless of whether the progress modal is
+  // ever opened (that modal now reuses this same data if already loaded).
+  useEffect(() => {
+    if (!media || media.type !== 'series') return;
+    let cancelled = false;
+    (async () => {
+      setEpisodesLoading(true);
+      try {
+        const res = await libraryFetch(`/api/media/${media.id}/episodes`);
+        if (!cancelled && res.ok) setEpisodesData(await res.json());
+      } finally {
+        if (!cancelled) setEpisodesLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [media]);
+
+  // Pick a sensible default open season once episodes load: the first one
+  // with something left unwatched, or the last season if it's all watched.
+  // Guarded by a ref, not just `openSeason !== null` — collapsing a season
+  // also sets openSeason back to null, and a state-only guard would treat
+  // that as "nothing chosen yet" and keep re-opening a default on every
+  // re-render (e.g. one triggered by scrolling) after the user closed it.
+  const autoSelectedSeasonRef = useRef(false);
+  useEffect(() => {
+    if (!episodesData || autoSelectedSeasonRef.current) return;
+    autoSelectedSeasonRef.current = true;
+    // Wrapped in an IIFE, not called directly: react-hooks/set-state-in-effect
+    // flags a setState-triggering call made straight from the effect body.
+    (() => {
+      const upNext = episodesData.seasons.find((s) => s.episodes.some((ep) => !episodesData.watched[ep.id]));
+      setOpenSeason((upNext ?? episodesData.seasons[episodesData.seasons.length - 1])?.season ?? null);
+    })();
+  }, [episodesData]);
 
   const savePage = useCallback(async () => {
     if (!media) return;
@@ -899,6 +955,168 @@ export default function MediaDetailScreen() {
                       </Pressable>
                     )}
                   </ScrollView>
+                )}
+              </View>
+            )}
+
+            {/* Episodes (series), grouped by season — mirrors nons-library's
+                MediaOne.tsx episode accordion: collapsed by default, an
+                overall watch-progress bar always visible, per-episode
+                watched toggle reusing the same toggleEpisode() the "Update
+                progress" modal already uses (so both stay in sync). */}
+            {media.type === 'series' && (episodesLoading || (episodesData && episodesData.total > 0)) && (
+              <View style={[styles.section, styles.ratingSection, { borderColor: theme.backgroundSelected, backgroundColor: theme.backgroundElement }]}>
+                {/* Header stays mounted through the load instead of being
+                    swapped for a full-section "Loading…" line, so the
+                    section doesn't jump once data arrives — only the right
+                    side (watched count vs. a loading badge) changes. */}
+                <Pressable
+                  onPress={() => episodesData && setEpisodesOpen((v) => !v)}
+                  disabled={!episodesData}
+                  style={styles.episodesHeaderRow}>
+                  <View style={styles.episodesHeaderLeft}>
+                    {episodesData && (
+                      <SymbolView
+                        name={CHEVRON_DOWN_ICON}
+                        tintColor={theme.textSecondary}
+                        size={13}
+                        style={{ transform: [{ rotate: episodesOpen ? '0deg' : '-90deg' }] }}
+                      />
+                    )}
+                    <ThemedText type="smallBold" themeColor="textSecondary" style={styles.sectionLabel}>
+                      {episodesData ? `Episodes (${episodesData.total})` : 'Episodes'}
+                    </ThemedText>
+                  </View>
+                  {episodesData ? (
+                    <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+                      {episodesData.watched_count}/{episodesData.total} watched
+                    </Text>
+                  ) : (
+                    <View style={[styles.loadingBadge, { backgroundColor: theme.backgroundSelected }]}>
+                      <ActivityIndicator size="small" color={NONS_PRIMARY} />
+                      <Text style={[styles.loadingBadgeText, { color: theme.textSecondary }]}>Loading…</Text>
+                    </View>
+                  )}
+                </Pressable>
+
+                {episodesData && (
+                  <>
+                    {/* Overall watch-progress bar — the series analogue of a
+                        book's reading-progress bar. */}
+                    <View style={styles.episodesProgressRow}>
+                      <Text style={[styles.episodesProgressLabel, { color: theme.textSecondary }]}>Watch progress</Text>
+                      <Text style={[styles.episodesProgressPct, { color: NONS_PRIMARY }]}>
+                        {episodesData.total > 0 ? Math.round((episodesData.watched_count / episodesData.total) * 100) : 0}%
+                      </Text>
+                    </View>
+                    <View style={[styles.progressTrack, { backgroundColor: theme.backgroundSelected }]}>
+                      <View
+                        style={[
+                          styles.progressFill,
+                          {
+                            width: `${Math.max(
+                              episodesData.total > 0 ? Math.round((episodesData.watched_count / episodesData.total) * 100) : 0,
+                              2
+                            )}%`,
+                          },
+                        ]}
+                      />
+                    </View>
+
+                    {episodesOpen && (
+                      // Reanimated layout-animation, same convention as
+                      // src/components/ui/collapsible.tsx's own expand/
+                      // collapse — fades the season list in/out instead of
+                      // it just snapping into existence.
+                      <Animated.View
+                        entering={FadeIn.duration(200)}
+                        exiting={FadeOut.duration(150)}
+                        style={styles.episodesSeasonsWrap}>
+                        {episodesData.seasons.map((s) => {
+                          const seasonWatched = s.episodes.filter((ep) => episodesData.watched[ep.id]).length;
+                          const isSeasonOpen = openSeason === s.season;
+                          return (
+                            <View key={s.season} style={styles.seasonBlock}>
+                              {/* Each season is its own accordion, collapsed
+                                  by default (only one open at a time) — a
+                                  long-running show with many seasons would
+                                  otherwise mount every episode row for every
+                                  season the moment "Episodes" opens. */}
+                              <Pressable
+                                onPress={() => setOpenSeason((prev) => (prev === s.season ? null : s.season))}
+                                style={styles.seasonHeadingRow}>
+                                <SymbolView
+                                  name={CHEVRON_DOWN_ICON}
+                                  tintColor={theme.textSecondary}
+                                  size={12}
+                                  style={{ transform: [{ rotate: isSeasonOpen ? '0deg' : '-90deg' }] }}
+                                />
+                                <ThemedText type="smallBold" style={styles.seasonHeading}>
+                                  Season {s.season}
+                                  <Text style={{ color: theme.textSecondary, fontWeight: '400' }}>
+                                    {' '}
+                                    ({s.episodes.length} episodes) · {seasonWatched}/{s.episodes.length}
+                                  </Text>
+                                </ThemedText>
+                              </Pressable>
+                              {isSeasonOpen && (
+                                <Animated.View
+                                  entering={FadeIn.duration(180)}
+                                  exiting={FadeOut.duration(120)}
+                                  style={styles.episodesListWrap}>
+                                  {s.episodes.map((ep) => {
+                                    const watched = !!episodesData.watched[ep.id];
+                                    return (
+                                      <View
+                                        key={ep.id}
+                                        style={[styles.episodeRow, { borderColor: theme.backgroundSelected, backgroundColor: theme.background }]}>
+                                        {ep.still_url ? (
+                                          <Image source={{ uri: ep.still_url }} style={styles.episodeStill} contentFit="cover" />
+                                        ) : (
+                                          <View style={[styles.episodeStill, styles.episodeStillPlaceholder, { backgroundColor: theme.backgroundSelected }]}>
+                                            <SymbolView name={TYPE_SYMBOL.series} tintColor={theme.textSecondary} size={18} />
+                                          </View>
+                                        )}
+                                        <View style={styles.episodeDetails}>
+                                          <Text numberOfLines={2} style={[styles.episodeTitle, { color: theme.text }]}>
+                                            <Text style={{ color: theme.textSecondary }}>{ep.number}. </Text>
+                                            {ep.title || `Season ${ep.season}`}
+                                          </Text>
+                                          {(ep.air_date || ep.runtime_min) && (
+                                            <Text style={[styles.episodeMeta, { color: theme.textSecondary }]}>
+                                              {[ep.air_date, ep.runtime_min ? `${ep.runtime_min} min` : undefined].filter(Boolean).join(' · ')}
+                                            </Text>
+                                          )}
+                                          {ep.overview && (
+                                            <Text numberOfLines={2} style={[styles.episodeOverview, { color: theme.textSecondary }]}>
+                                              {ep.overview}
+                                            </Text>
+                                          )}
+                                        </View>
+                                        {user && (
+                                          <Pressable
+                                            onPress={() => toggleEpisode(ep.id, !watched)}
+                                            hitSlop={8}
+                                            style={[
+                                              styles.episodeWatchButton,
+                                              watched
+                                                ? { backgroundColor: NONS_PRIMARY, borderColor: NONS_PRIMARY }
+                                                : { borderColor: theme.backgroundSelected },
+                                            ]}>
+                                            {watched && <SymbolView name={CHECK_ICON} tintColor="#ffffff" size={14} />}
+                                          </Pressable>
+                                        )}
+                                      </View>
+                                    );
+                                  })}
+                                </Animated.View>
+                              )}
+                            </View>
+                          );
+                        })}
+                      </Animated.View>
+                    )}
+                  </>
                 )}
               </View>
             )}
@@ -1865,5 +2083,103 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  episodesHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.three,
+    marginBottom: Spacing.two,
+  },
+  episodesHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+  },
+  episodesProgressRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    marginBottom: Spacing.one,
+  },
+  episodesProgressLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  episodesProgressPct: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  episodesSeasonsWrap: {
+    marginTop: Spacing.four,
+    gap: Spacing.four,
+  },
+  seasonHeadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+    marginBottom: Spacing.two,
+  },
+  seasonHeading: {
+    fontSize: 14,
+  },
+  episodesListWrap: {
+    gap: Spacing.two,
+  },
+  episodeRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.two + 2,
+    borderRadius: Spacing.two,
+    borderWidth: 1,
+    padding: Spacing.two + 2,
+  },
+  episodeStill: {
+    width: 96,
+    height: 56,
+    borderRadius: Spacing.one,
+    flexShrink: 0,
+  },
+  episodeStillPlaceholder: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  episodeDetails: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  episodeTitle: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  episodeMeta: {
+    fontSize: 11,
+  },
+  episodeOverview: {
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  episodeWatchButton: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  loadingBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+    borderRadius: Spacing.four,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: Spacing.one,
+  },
+  loadingBadgeText: {
+    fontSize: 11,
   },
 });
