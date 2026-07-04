@@ -34,6 +34,9 @@ const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 
 const CLOSE_ICON = { ios: 'xmark' as const, android: 'close' as const, web: 'close' as const };
 // Matches nons-library's ShelfStatusBar "update progress" button (IoTrendingUpOutline).
 const PROGRESS_ICON = { ios: 'chart.line.uptrend.xyaxis' as const, android: 'trending_up' as const, web: 'trending_up' as const };
+// Matches nons-library's private-note section (FiClipboard title icon, IoLockClosedOutline "only visible to you" hint).
+const NOTE_ICON = { ios: 'note.text' as const, android: 'description' as const, web: 'description' as const };
+const LOCK_ICON = { ios: 'lock' as const, android: 'lock' as const, web: 'lock' as const };
 
 const REVIEW_SORTS: { key: ReviewSort; label: string }[] = [
   { key: 'newest', label: 'Newest' },
@@ -102,6 +105,43 @@ function Pager({
         style={{ opacity: page >= totalPages - 1 ? 0.4 : 1 }}>
         <SymbolView name={CHEVRON_RIGHT_ICON} tintColor={theme.textSecondary} size={16} />
       </Pressable>
+    </View>
+  );
+}
+
+// Editable five-star row at half-star steps — mirrors nons-library's
+// StarsSelector.tsx (each star split into a left/right tap zone for
+// half/full increments) but built from the same STAR_ICON/starStates this
+// file already uses for the read-only rows, rather than a separate widget.
+function EditableStarRow({
+  value,
+  onChange,
+  onClear,
+  theme,
+}: {
+  value: number;
+  onChange: (value: number) => void;
+  onClear?: () => void;
+  theme: ReturnType<typeof useTheme>;
+}) {
+  return (
+    <View style={styles.editableRatingRow}>
+      <View style={styles.editableStarsGroup}>
+        {starStates(value).map((state, i) => (
+          <View key={i} style={styles.editableStarCell}>
+            <SymbolView name={STAR_ICON[state]} tintColor={state === 'empty' ? theme.textSecondary : NONS_PRIMARY} size={26} />
+            <View style={styles.editableStarHitOverlay}>
+              <Pressable style={styles.editableStarHitHalf} onPress={() => onChange(i * 2 + 1)} hitSlop={4} />
+              <Pressable style={styles.editableStarHitHalf} onPress={() => onChange(i * 2 + 2)} hitSlop={4} />
+            </View>
+          </View>
+        ))}
+      </View>
+      {onClear && value > 0 && (
+        <Pressable onPress={onClear} hitSlop={8} style={styles.editableStarClear}>
+          <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={16} />
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -226,6 +266,24 @@ export default function MediaDetailScreen() {
   const [reviewsPage, setReviewsPage] = useState<ReviewsPage>(EMPTY_REVIEWS_PAGE);
   const [reviewsLoading, setReviewsLoading] = useState(false);
 
+  // "Your review" — mirrors nons-library's MediaOne.tsx userRating/userReview,
+  // backed by GET/PUT/DELETE /api/media/:id/rating (own/own_review fields) and
+  // PUT /api/media/:id/review. Rating saves immediately on tap; the review
+  // text is a separate explicit "Save" (matches web — see saveReview there).
+  const [userRating, setUserRating] = useState<number | null>(null);
+  const [userReview, setUserReview] = useState('');
+  const [reviewDraft, setReviewDraft] = useState('');
+  const [editingReview, setEditingReview] = useState(false);
+  const [reviewSaving, setReviewSaving] = useState(false);
+
+  // Private note — mirrors nons-library's userNote/editingNote, backed by
+  // PUT /api/shelf/:id/note. Only shown once the item is on the shelf (same
+  // `status !== null` gate as web), since the note lives on the shelf entry.
+  const [userNote, setUserNote] = useState('');
+  const [noteDraft, setNoteDraft] = useState('');
+  const [editingNote, setEditingNote] = useState(false);
+  const [noteSaving, setNoteSaving] = useState(false);
+
   const load = useCallback(async () => {
     try {
       const [mediaRes, shelfRes] = await Promise.all([libraryFetch(`/api/media/${id}`), libraryFetch('/api/shelf')]);
@@ -237,6 +295,7 @@ export default function MediaDetailScreen() {
         const shelfData = await shelfRes.json();
         const entry = (shelfData.items ?? []).find((i: { media_id: number }) => i.media_id === mediaData.id);
         setShelfStatus(entry?.status ?? null);
+        setUserNote(entry?.note ?? '');
       }
       setError(null);
     } catch {
@@ -314,6 +373,89 @@ export default function MediaDetailScreen() {
       setEditionsLoadingMore(false);
     }
   }, [media, editionsLoadingMore, editionsTotal]);
+
+  // The viewer's own rating/review — mirrors nons-library's getItem/getSignals
+  // (libraryService.ts), which read both off GET /api/media/:id/rating's
+  // `own`/`own_review` fields.
+  useEffect(() => {
+    if (!media || !user) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await libraryFetch(`/api/media/${media.id}/rating`);
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        setUserRating(typeof data.own === 'number' && data.own > 0 ? data.own : null);
+        setUserReview(data.own_review ?? '');
+      } catch {
+        // no rating yet — leave the section blank/editable
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [media, user]);
+
+  // Saves immediately on tap, same as StarsSelector's onChange on web —
+  // there's no separate "save rating" step, only the review text below has one.
+  const setMyRating = useCallback(
+    async (value: number) => {
+      if (!media) return;
+      setUserRating(value);
+      try {
+        await libraryFetch(`/api/media/${media.id}/rating`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ value, share: true }),
+        });
+      } catch {
+        // best-effort — a refresh will show the true saved value
+      }
+    },
+    [media]
+  );
+
+  const clearMyRating = useCallback(async () => {
+    if (!media) return;
+    setUserRating(null);
+    try {
+      await libraryFetch(`/api/media/${media.id}/rating`, { method: 'DELETE' });
+    } catch {
+      // best-effort
+    }
+  }, [media]);
+
+  const saveReview = useCallback(async () => {
+    if (!media) return;
+    setReviewSaving(true);
+    try {
+      await libraryFetch(`/api/media/${media.id}/review`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ review: reviewDraft, share: true }),
+      });
+      setUserReview(reviewDraft);
+      setEditingReview(false);
+    } finally {
+      setReviewSaving(false);
+    }
+  }, [media, reviewDraft]);
+
+  const saveNote = useCallback(async () => {
+    if (!media) return;
+    setNoteSaving(true);
+    try {
+      await libraryFetch(`/api/shelf/${media.id}/note`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: noteDraft }),
+      });
+      setUserNote(noteDraft);
+      setEditingNote(false);
+    } finally {
+      setNoteSaving(false);
+    }
+  }, [media, noteDraft]);
 
   // Friends' ratings — resolves the viewer's friend ids once, then fetches
   // every review from that set in one page (mirrors nons-library's
@@ -719,6 +861,127 @@ export default function MediaDetailScreen() {
                       </Pressable>
                     )}
                   </ScrollView>
+                )}
+              </View>
+            )}
+
+            {/* Your review — editable star rating (saves on tap) + a
+                separately-saved free-text review, mirrors nons-library's
+                MediaOne.tsx "My review" block. Signed-out viewers don't get
+                a rating/note surface at all (no sign-in prompt ported here). */}
+            {user && (
+              <View style={[styles.section, styles.ratingSection, { borderColor: theme.backgroundSelected, backgroundColor: theme.backgroundElement }]}>
+                <ThemedText type="smallBold" themeColor="textSecondary" style={styles.sectionLabel}>
+                  Your review
+                </ThemedText>
+                <EditableStarRow
+                  value={userRating ?? 0}
+                  onChange={setMyRating}
+                  onClear={userRating ? clearMyRating : undefined}
+                  theme={theme}
+                />
+                {editingReview ? (
+                  <View style={styles.editorBlock}>
+                    <TextInput
+                      value={reviewDraft}
+                      onChangeText={setReviewDraft}
+                      multiline
+                      numberOfLines={4}
+                      placeholder={`Write a review for this ${media.type}…`}
+                      placeholderTextColor={theme.textSecondary}
+                      style={[styles.editorInput, { backgroundColor: theme.backgroundSelected, color: theme.text }]}
+                    />
+                    <View style={styles.editorActions}>
+                      <Pressable
+                        onPress={() => {
+                          setReviewDraft(userReview);
+                          setEditingReview(false);
+                        }}
+                        style={styles.editorCancelButton}>
+                        <Text style={{ color: theme.textSecondary, fontSize: 13 }}>Cancel</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={saveReview}
+                        disabled={reviewSaving || reviewDraft === userReview}
+                        style={[
+                          styles.editorSaveButton,
+                          { backgroundColor: NONS_PRIMARY, opacity: reviewSaving || reviewDraft === userReview ? 0.5 : 1 },
+                        ]}>
+                        <Text style={styles.editorSaveButtonText}>{reviewSaving ? 'Saving…' : 'Save'}</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : (
+                  <Pressable
+                    onPress={() => {
+                      setReviewDraft(userReview);
+                      setEditingReview(true);
+                    }}>
+                    <Text style={[styles.editorDisplayText, { color: theme.textSecondary }, !userReview && styles.editorPlaceholder]}>
+                      {userReview || `Write a review for this ${media.type}…`}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+
+            {/* Private note — only once the item is actually on the shelf
+                (the note lives on the shelf entry server-side), matches
+                web's `status !== null` gate. */}
+            {user && shelfStatus !== null && (
+              <View style={[styles.section, styles.ratingSection, { borderColor: theme.backgroundSelected, backgroundColor: theme.backgroundElement }]}>
+                <View style={styles.noteLabelRow}>
+                  <SymbolView name={NOTE_ICON} tintColor={theme.textSecondary} size={12} />
+                  <ThemedText type="smallBold" themeColor="textSecondary" style={styles.sectionLabel}>
+                    Private note
+                  </ThemedText>
+                </View>
+                {editingNote ? (
+                  <View style={styles.editorBlock}>
+                    <TextInput
+                      autoFocus
+                      value={noteDraft}
+                      onChangeText={setNoteDraft}
+                      multiline
+                      numberOfLines={4}
+                      placeholder="Jot down a private note…"
+                      placeholderTextColor={theme.textSecondary}
+                      style={[styles.editorInput, { backgroundColor: theme.backgroundSelected, color: theme.text }]}
+                    />
+                    <View style={styles.noteHintRow}>
+                      <SymbolView name={LOCK_ICON} tintColor={theme.textSecondary} size={11} />
+                      <Text style={{ color: theme.textSecondary, fontSize: 11 }}>Only visible to you</Text>
+                    </View>
+                    <View style={styles.editorActions}>
+                      <Pressable
+                        onPress={() => {
+                          setNoteDraft(userNote);
+                          setEditingNote(false);
+                        }}
+                        style={styles.editorCancelButton}>
+                        <Text style={{ color: theme.textSecondary, fontSize: 13 }}>Cancel</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={saveNote}
+                        disabled={noteSaving || noteDraft === userNote}
+                        style={[
+                          styles.editorSaveButton,
+                          { backgroundColor: NONS_PRIMARY, opacity: noteSaving || noteDraft === userNote ? 0.5 : 1 },
+                        ]}>
+                        <Text style={styles.editorSaveButtonText}>{noteSaving ? 'Saving…' : 'Save'}</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : (
+                  <Pressable
+                    onPress={() => {
+                      setNoteDraft(userNote);
+                      setEditingNote(true);
+                    }}>
+                    <Text style={[styles.editorDisplayText, { color: theme.textSecondary }, !userNote && styles.editorPlaceholder]}>
+                      {userNote || 'Add a private note…'}
+                    </Text>
+                  </Pressable>
                 )}
               </View>
             )}
@@ -1328,6 +1591,83 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: Spacing.three,
     paddingVertical: Spacing.two,
+  },
+  editableRatingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: Spacing.two,
+  },
+  editableStarsGroup: {
+    flexDirection: 'row',
+  },
+  editableStarCell: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  editableStarHitOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: 'row',
+  },
+  editableStarHitHalf: {
+    flex: 1,
+  },
+  editableStarClear: {
+    marginLeft: Spacing.one,
+  },
+  editorBlock: {
+    gap: Spacing.two,
+  },
+  editorInput: {
+    minHeight: 90,
+    borderRadius: Spacing.two,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: Spacing.two,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlignVertical: 'top',
+  },
+  editorActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: Spacing.three,
+  },
+  editorCancelButton: {
+    paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.one,
+  },
+  editorSaveButton: {
+    borderRadius: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one + 2,
+  },
+  editorSaveButtonText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#ffffff',
+  },
+  editorDisplayText: {
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  editorPlaceholder: {
+    fontStyle: 'italic',
+  },
+  noteLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+  },
+  noteHintRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   modalBackdrop: {
     flex: 1,
