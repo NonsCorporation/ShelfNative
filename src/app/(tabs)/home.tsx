@@ -1,3 +1,4 @@
+import { Link } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -18,8 +19,9 @@ const PEOPLE_ICON = { ios: 'person.2' as const, android: 'people_outline' as con
 
 const PAGE_SIZE = 20;
 
-// Mirrors nons-library's Feed.tsx home page — search box (placeholder for
-// now, real search comes later) + a "Friends activity" feed built from
+// Mirrors nons-library's Feed.tsx home page — a search box up top (pushes to
+// the dedicated /search screen, same catalog-search-with-external-auto-import
+// flow as web's Search.tsx) + a "Friends activity" feed built from
 // activityService.getFriendsActivity(): the caller's friends (from
 // nons-server, not nons-library-server) plus themselves, passed as
 // /api/activity's user_ids. No "currently reading" rail yet, just the feed.
@@ -117,11 +119,19 @@ export default function HomeScreen() {
                 Home
               </ThemedText>
 
-              {/* Placeholder only for now — not wired to real search yet. */}
-              <View style={[styles.searchBar, { backgroundColor: theme.backgroundElement }]}>
-                <SymbolView name={SEARCH_ICON} tintColor={theme.textSecondary} size={16} />
-                <Text style={[styles.searchPlaceholderText, { color: theme.textSecondary }]}>Search</Text>
-              </View>
+              <Link href="/search" asChild>
+                {/* Link asChild clones this directly onto its own anchor —
+                    an array style there trips expo-router's "flatten before
+                    passing to a Slot child" check, so this merges into one
+                    object with StyleSheet.flatten instead of the usual
+                    [base, override] array. */}
+                <Pressable style={StyleSheet.flatten([styles.searchBar, { backgroundColor: theme.backgroundElement }])}>
+                  <SymbolView name={SEARCH_ICON} tintColor={theme.textSecondary} size={16} />
+                  <Text style={[styles.searchPlaceholderText, { color: theme.textSecondary }]}>
+                    Search books, movies, series…
+                  </Text>
+                </Pressable>
+              </Link>
 
               <ThemedText type="smallBold" themeColor="textSecondary" style={styles.sectionLabel}>
                 Friends activity
