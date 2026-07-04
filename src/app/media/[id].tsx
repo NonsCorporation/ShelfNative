@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Image as RNImage,
   Modal,
@@ -18,17 +18,93 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { useAuth } from '@/contexts/auth-context';
 import { useTheme } from '@/hooks/use-theme';
+import { STAR_ICON, starStates, relativeTime } from '@/lib/activity';
 import { libraryFetch } from '@/lib/api';
 import { creatorLine, MediaType, NONS_PRIMARY, shelfOptionLabel, ShelfStatus, STATUS_COLOR, TYPE_SYMBOL } from '@/lib/media';
+import { colorFor, CommunityReview, getFriendIds, getReviews, ReviewSort, ReviewsPage } from '@/lib/reviews';
 
 const BACK_ICON = { ios: 'chevron.left' as const, android: 'arrow_back' as const, web: 'arrow_back' as const };
 const CHEVRON_DOWN_ICON = { ios: 'chevron.down' as const, android: 'expand_more' as const, web: 'expand_more' as const };
+const CHEVRON_LEFT_ICON = { ios: 'chevron.left' as const, android: 'chevron_left' as const, web: 'chevron_left' as const };
+const CHEVRON_RIGHT_ICON = { ios: 'chevron.right' as const, android: 'chevron_right' as const, web: 'chevron_right' as const };
 const ADD_ICON = { ios: 'plus' as const, android: 'add' as const, web: 'add' as const };
 const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 'check' as const };
 const CLOSE_ICON = { ios: 'xmark' as const, android: 'close' as const, web: 'close' as const };
 // Matches nons-library's ShelfStatusBar "update progress" button (IoTrendingUpOutline).
 const PROGRESS_ICON = { ios: 'chart.line.uptrend.xyaxis' as const, android: 'trending_up' as const, web: 'trending_up' as const };
+
+const REVIEW_SORTS: { key: ReviewSort; label: string }[] = [
+  { key: 'newest', label: 'Newest' },
+  { key: 'oldest', label: 'Oldest' },
+  { key: 'high', label: 'High ★' },
+  { key: 'low', label: 'Low ★' },
+];
+const REVIEWS_PER_PAGE = 10;
+const EMPTY_REVIEWS_PAGE: ReviewsPage = { items: [], total: 0, average: 0, count: 0 };
+
+// Read-only five-star row at half-star steps from a 0-10 value — shared by
+// the Friends and Community sections below. Mirrors ActivityCard's local
+// StarRow (src/components/activity-card.tsx), which renders the same feed
+// rating value; kept as its own copy here since that one isn't exported.
+function StarRow({ value, theme }: { value: number; theme: ReturnType<typeof useTheme> }) {
+  return (
+    <View style={styles.starRow}>
+      {starStates(value).map((state, i) => (
+        <SymbolView key={i} name={STAR_ICON[state]} tintColor={state === 'empty' ? theme.textSecondary : NONS_PRIMARY} size={13} />
+      ))}
+    </View>
+  );
+}
+
+// Avatar with a colored-initial fallback when the reviewer has no avatar_url
+// — mirrors nons-library's BoringAvatar fallback (MediaOne.tsx FriendRatingRow
+// / Community list), minus the generative pattern (a solid initial reads fine
+// at this size and avoids pulling in a whole avatar-generation dependency).
+function ReviewerAvatar({ url, seed, name }: { url?: string; seed: string; name: string }) {
+  if (url) {
+    return <Image source={{ uri: url }} style={styles.reviewerAvatar} contentFit="cover" />;
+  }
+  return (
+    <View style={[styles.reviewerAvatar, styles.reviewerAvatarFallback, { backgroundColor: colorFor(seed) }]}>
+      <Text style={styles.reviewerAvatarInitial}>{(name[0] ?? '?').toUpperCase()}</Text>
+    </View>
+  );
+}
+
+// Prev/next pager for the Community section's review list — mirrors
+// nons-library's rotated-square page chip, simplified to a plain numeral
+// (the skeuomorphic rotation is a web-only flourish, not core to the UI).
+function Pager({
+  page,
+  totalPages,
+  onChange,
+  theme,
+}: {
+  page: number;
+  totalPages: number;
+  onChange: (page: number) => void;
+  theme: ReturnType<typeof useTheme>;
+}) {
+  return (
+    <View style={styles.pagerRow}>
+      <Pressable onPress={() => onChange(page - 1)} disabled={page === 0} hitSlop={8} style={{ opacity: page === 0 ? 0.4 : 1 }}>
+        <SymbolView name={CHEVRON_LEFT_ICON} tintColor={theme.textSecondary} size={16} />
+      </Pressable>
+      <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+        Page {page + 1} of {totalPages}
+      </Text>
+      <Pressable
+        onPress={() => onChange(page + 1)}
+        disabled={page >= totalPages - 1}
+        hitSlop={8}
+        style={{ opacity: page >= totalPages - 1 ? 0.4 : 1 }}>
+        <SymbolView name={CHEVRON_RIGHT_ICON} tintColor={theme.textSecondary} size={16} />
+      </Pressable>
+    </View>
+  );
+}
 
 const STATUS_ORDER: ShelfStatus[] = ['wishlist', 'active', 'done', 'dnf'];
 
@@ -36,6 +112,26 @@ interface Collection {
   id: number;
   name: string;
   count: number;
+}
+
+// Mirrors nons-library-server's Edition JSON (media_model.Edition), same
+// fields librarianService.ts's Edition type carries — only the read-only
+// display fields the carousel below actually renders.
+interface Edition {
+  id: number;
+  uuid?: string;
+  language?: string;
+  title?: string;
+  isbn13?: string;
+  isbn10?: string;
+  publisher?: string;
+  published_year?: number;
+  pages?: number;
+  cover_url?: string;
+}
+interface EditionsResponse {
+  editions?: Edition[];
+  total?: number;
 }
 
 // Series episodes from GET /api/media/:id/episodes (grouped by season) —
@@ -71,12 +167,16 @@ interface MediaDetail {
 }
 
 // Mirrors nons-library's MediaOne.tsx "at a glance" section (cover, title,
-// byline, genre chips, synopsis) plus ShelfStatusBar.tsx (status + collection
-// management) — no reviews/comments/episodes/editions yet.
+// byline, genre chips, synopsis, editions carousel) plus ShelfStatusBar.tsx
+// (status + collection management) and the inline Friends/Community rating
+// blocks. "Comments" are represented by the free-text review attached to each
+// rating row (nons-library has no separate media-scoped comment thread —
+// CommentThread.tsx there is feed-post-scoped only), not a standalone thread.
 export default function MediaDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const theme = useTheme();
+  const { user } = useAuth();
   const { width: windowWidth } = useWindowDimensions();
   const [media, setMedia] = useState<MediaDetail | null>(null);
   const [shelfStatus, setShelfStatus] = useState<ShelfStatus | null>(null);
@@ -103,6 +203,28 @@ export default function MediaDetailScreen() {
   const [savingProgress, setSavingProgress] = useState(false);
   const [episodesData, setEpisodesData] = useState<EpisodesResponse | null>(null);
   const [episodesLoading, setEpisodesLoading] = useState(false);
+
+  // Editions (books) — mirrors nons-library's MediaOne.tsx editions carousel,
+  // loaded a page at a time. Read-only here: no edition-switching (that also
+  // drives the displayed cover/details on web, out of scope for this pass).
+  const [editions, setEditions] = useState<Edition[]>([]);
+  const [editionsTotal, setEditionsTotal] = useState(0);
+  const [editionsLoading, setEditionsLoading] = useState(false);
+  const [editionsLoadingMore, setEditionsLoadingMore] = useState(false);
+  const editionsPageRef = useRef(0);
+  const EDITIONS_PER_PAGE = 10;
+
+  // Friends' ratings/reviews for this media item — loads once per page visit.
+  const [friendReviews, setFriendReviews] = useState<CommunityReview[]>([]);
+  const [friendsLoaded, setFriendsLoaded] = useState(false);
+
+  // Community ratings & reviews — server-computed (aggregate score + a
+  // sorted, paginated review list), refetched on sort/filter/page change.
+  const [commSort, setCommSort] = useState<ReviewSort>('newest');
+  const [commWithReview, setCommWithReview] = useState(false);
+  const [commPage, setCommPage] = useState(0);
+  const [reviewsPage, setReviewsPage] = useState<ReviewsPage>(EMPTY_REVIEWS_PAGE);
+  const [reviewsLoading, setReviewsLoading] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -144,6 +266,97 @@ export default function MediaDetailScreen() {
       cancelled = true;
     };
   }, [media?.cover_url]);
+
+  // First page of editions, book-only — mirrors nons-library's MediaOne.tsx
+  // (":259-274" in that file), which always refetches page 0 fresh on load
+  // rather than trusting a stale SSR snapshot.
+  useEffect(() => {
+    if (!media || media.type !== 'book') return;
+    let cancelled = false;
+    (async () => {
+      setEditionsLoading(true);
+      try {
+        const res = await libraryFetch(`/api/media/${media.id}/editions?page=0&limit=${EDITIONS_PER_PAGE}`);
+        if (cancelled) return;
+        if (res.ok) {
+          const data: EditionsResponse = await res.json();
+          const eds = data.editions ?? [];
+          setEditions(eds);
+          setEditionsTotal(data.total ?? eds.length);
+          editionsPageRef.current = 0;
+        }
+      } finally {
+        if (!cancelled) setEditionsLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [media]);
+
+  // Append the next page of editions to the carousel.
+  const loadMoreEditions = useCallback(async () => {
+    if (!media || editionsLoadingMore) return;
+    const page = editionsPageRef.current + 1;
+    setEditionsLoadingMore(true);
+    try {
+      const res = await libraryFetch(`/api/media/${media.id}/editions?page=${page}&limit=${EDITIONS_PER_PAGE}`);
+      if (res.ok) {
+        const data: EditionsResponse = await res.json();
+        editionsPageRef.current = page;
+        setEditions((prev) => {
+          const seen = new Set(prev.map((e) => e.id));
+          return [...prev, ...(data.editions ?? []).filter((e) => !seen.has(e.id))];
+        });
+        setEditionsTotal(data.total ?? editionsTotal);
+      }
+    } finally {
+      setEditionsLoadingMore(false);
+    }
+  }, [media, editionsLoadingMore, editionsTotal]);
+
+  // Friends' ratings — resolves the viewer's friend ids once, then fetches
+  // every review from that set in one page (mirrors nons-library's
+  // MediaOne.tsx, ":306-317", which does the same two-step fetch).
+  useEffect(() => {
+    if (!media || !user) return;
+    let cancelled = false;
+    (async () => {
+      setFriendsLoaded(false);
+      const myId = parseInt(user.id, 10);
+      const friendIds = await getFriendIds(myId);
+      if (cancelled) return;
+      const page = await getReviews(media.id, { userIds: friendIds, perPage: friendIds.length + 1 });
+      if (cancelled) return;
+      setFriendReviews(page.items);
+      setFriendsLoaded(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [media, user]);
+
+  // Community ratings — refetches on sort/filter/page change, same query
+  // shape as nons-library's MediaOne.tsx Community section.
+  useEffect(() => {
+    if (!media) return;
+    let cancelled = false;
+    (async () => {
+      setReviewsLoading(true);
+      const page = await getReviews(media.id, {
+        sort: commSort,
+        withReview: commWithReview,
+        page: commPage,
+        perPage: REVIEWS_PER_PAGE,
+      });
+      if (cancelled) return;
+      setReviewsPage(page);
+      setReviewsLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [media, commSort, commWithReview, commPage]);
 
   // The user's collections + which ones already contain this item — fetched
   // once the item itself is known, not lazily on sheet-open like the web
@@ -344,6 +557,9 @@ export default function MediaDetailScreen() {
   // large/tablet screens.
   const coverWidth = Math.min(windowWidth - Spacing.four * 2, 340);
 
+  const hasMoreEditions = editions.length < editionsTotal;
+  const totalCommPages = Math.max(1, Math.ceil(reviewsPage.total / REVIEWS_PER_PAGE));
+
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
@@ -444,6 +660,191 @@ export default function MediaDetailScreen() {
                 <ThemedText style={styles.description}>{media.description}</ThemedText>
               </View>
             )}
+
+            {/* Editions (Goodreads-style carousel), book-only — mirrors
+                nons-library's MediaOne.tsx editions section, minus the
+                edition-switching/ISBN-search behavior (read-only display
+                here; selecting an edition doesn't change the page). */}
+            {media.type === 'book' && (editionsLoading || editions.length > 0) && (
+              <View style={[styles.section, styles.fullBleedSection]}>
+                <ThemedText type="smallBold" themeColor="textSecondary" style={[styles.sectionLabel, styles.fullBleedLabel]}>
+                  Editions{editionsTotal ? ` (${editionsTotal})` : ''}
+                </ThemedText>
+                {editionsLoading ? (
+                  <ThemedText themeColor="textSecondary" style={styles.fullBleedLabel}>
+                    Loading…
+                  </ThemedText>
+                ) : (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.editionsRow}>
+                    {editions.map((e) => (
+                      <View
+                        key={e.id}
+                        style={[styles.editionCard, { borderColor: theme.backgroundSelected, backgroundColor: theme.backgroundElement }]}>
+                        <View style={[styles.editionCoverWrap, { backgroundColor: theme.backgroundSelected }]}>
+                          <Image
+                            source={e.cover_url || media.cover_url ? { uri: e.cover_url || media.cover_url } : undefined}
+                            style={styles.editionCover}
+                            contentFit="cover"
+                          />
+                          {e.language && (
+                            <View style={styles.editionLanguageBadge}>
+                              <Text style={styles.editionLanguageText}>{e.language}</Text>
+                            </View>
+                          )}
+                        </View>
+                        <Text numberOfLines={2} style={[styles.editionTitle, { color: theme.text }]}>
+                          {e.title || media.title}
+                        </Text>
+                        <Text numberOfLines={1} style={[styles.editionMeta, { color: theme.textSecondary }]}>
+                          {[e.publisher, e.published_year, e.pages ? `${e.pages}p` : undefined].filter(Boolean).join(' · ') || ' '}
+                        </Text>
+                        <Text numberOfLines={1} style={[styles.editionMeta, { color: theme.textSecondary }]}>
+                          {e.isbn13 || e.isbn10 ? `ISBN ${e.isbn13 || e.isbn10}` : ' '}
+                        </Text>
+                      </View>
+                    ))}
+                    {hasMoreEditions && (
+                      <Pressable
+                        onPress={loadMoreEditions}
+                        disabled={editionsLoadingMore}
+                        style={[
+                          styles.editionCard,
+                          styles.editionLoadMore,
+                          { borderColor: theme.backgroundSelected, opacity: editionsLoadingMore ? 0.5 : 1 },
+                        ]}>
+                        <SymbolView name={CHEVRON_RIGHT_ICON} tintColor={theme.textSecondary} size={18} />
+                        <Text style={{ color: theme.textSecondary, fontSize: 12 }}>
+                          {editionsLoadingMore ? 'Loading…' : 'Load more'}
+                        </Text>
+                      </Pressable>
+                    )}
+                  </ScrollView>
+                )}
+              </View>
+            )}
+
+            {/* Friends' rating — who you follow has rated this, with their
+                written review (if any) shown under their name; this review
+                text is this screen's stand-in for "comments" — nons-library
+                has no separate media-scoped comment thread to port (see the
+                header comment on this component). */}
+            <View style={[styles.section, styles.ratingSection, { borderColor: theme.backgroundSelected, backgroundColor: theme.backgroundElement }]}>
+              <ThemedText type="smallBold" themeColor="textSecondary" style={styles.sectionLabel}>
+                Friends
+              </ThemedText>
+              {!friendsLoaded ? (
+                <ThemedText themeColor="textSecondary" style={styles.ratingEmpty}>
+                  Loading…
+                </ThemedText>
+              ) : friendReviews.length === 0 ? (
+                <ThemedText themeColor="textSecondary" style={styles.ratingEmpty}>
+                  No friends have rated this yet.
+                </ThemedText>
+              ) : (
+                friendReviews.map((r, i) => (
+                  <View
+                    key={r.userId}
+                    style={[styles.ratingRow, i > 0 && { borderTopWidth: 1, borderTopColor: theme.backgroundSelected }]}>
+                    <View style={styles.ratingRowHeader}>
+                      <ReviewerAvatar url={r.avatarUrl} seed={r.username ?? String(r.userId)} name={r.name || r.username || 'Friend'} />
+                      <Text numberOfLines={1} style={[styles.ratingName, { color: theme.text }]}>
+                        {r.name || r.username || 'Friend'}
+                      </Text>
+                      <StarRow value={r.value} theme={theme} />
+                    </View>
+                    {r.review && <Text style={[styles.ratingReview, { color: theme.textSecondary }]}>{r.review}</Text>}
+                  </View>
+                ))
+              )}
+            </View>
+
+            {/* Community rating — server-aggregated score plus a sorted,
+                paginated list of everyone's reviews. */}
+            <View style={[styles.section, styles.ratingSection, { borderColor: theme.backgroundSelected, backgroundColor: theme.backgroundElement }]}>
+              <View style={styles.communityHeader}>
+                <View style={styles.communityHeaderLeft}>
+                  <ThemedText type="smallBold" themeColor="textSecondary" style={styles.sectionLabel}>
+                    Community
+                  </ThemedText>
+                  <View style={styles.sortChipsRow}>
+                    {REVIEW_SORTS.map(({ key, label }) => {
+                      const active = commSort === key;
+                      return (
+                        <Pressable
+                          key={key}
+                          onPress={() => {
+                            setCommSort(key);
+                            setCommPage(0);
+                          }}
+                          style={[
+                            styles.sortChip,
+                            active
+                              ? { backgroundColor: `${NONS_PRIMARY}26` }
+                              : { borderWidth: 1, borderColor: theme.backgroundSelected },
+                          ]}>
+                          <Text style={[styles.sortChipText, { color: active ? NONS_PRIMARY : theme.textSecondary }]}>{label}</Text>
+                        </Pressable>
+                      );
+                    })}
+                    <Pressable
+                      onPress={() => {
+                        setCommWithReview((v) => !v);
+                        setCommPage(0);
+                      }}
+                      style={[
+                        styles.sortChip,
+                        commWithReview
+                          ? { backgroundColor: `${NONS_PRIMARY}26` }
+                          : { borderWidth: 1, borderColor: theme.backgroundSelected },
+                      ]}>
+                      {commWithReview && <SymbolView name={CHECK_ICON} tintColor={NONS_PRIMARY} size={11} />}
+                      <Text style={[styles.sortChipText, { color: commWithReview ? NONS_PRIMARY : theme.textSecondary }]}>
+                        With a review
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+                <View style={styles.communityScoreBlock}>
+                  <Text style={[styles.communityScore, { color: theme.text }]}>
+                    {reviewsPage.count > 0 ? (reviewsPage.average / 2).toFixed(1) : '—'}
+                  </Text>
+                  <StarRow value={reviewsPage.average} theme={theme} />
+                  <Text style={[styles.communityCount, { color: theme.textSecondary }]}>
+                    {reviewsPage.count.toLocaleString()} ratings
+                  </Text>
+                </View>
+              </View>
+
+              {reviewsLoading && reviewsPage.items.length === 0 ? (
+                <ThemedText themeColor="textSecondary" style={styles.ratingEmpty}>
+                  Loading…
+                </ThemedText>
+              ) : reviewsPage.total === 0 ? (
+                <ThemedText themeColor="textSecondary" style={styles.ratingEmpty}>
+                  {commWithReview ? 'No written reviews yet.' : 'No ratings yet.'}
+                </ThemedText>
+              ) : (
+                <>
+                  {totalCommPages > 1 && <Pager page={commPage} totalPages={totalCommPages} onChange={setCommPage} theme={theme} />}
+                  {reviewsPage.items.map((r, i) => (
+                    <View
+                      key={r.userId}
+                      style={[styles.ratingRow, i > 0 && { borderTopWidth: 1, borderTopColor: theme.backgroundSelected }]}>
+                      <View style={styles.ratingRowHeader}>
+                        <ReviewerAvatar url={r.avatarUrl} seed={r.username ?? String(r.userId)} name={r.name || r.username || 'User'} />
+                        <Text numberOfLines={1} style={[styles.ratingName, { color: theme.text }]}>
+                          {r.name || r.username || 'User'}
+                        </Text>
+                        {r.value > 0 && <StarRow value={r.value} theme={theme} />}
+                        <Text style={[styles.ratingDate, { color: theme.textSecondary }]}>{relativeTime(r.updatedAt)}</Text>
+                      </View>
+                      {r.review && <Text style={[styles.ratingReview, { color: theme.textSecondary }]}>{r.review}</Text>}
+                    </View>
+                  ))}
+                  {totalCommPages > 1 && <Pager page={commPage} totalPages={totalCommPages} onChange={setCommPage} theme={theme} />}
+                </>
+              )}
+            </View>
           </ScrollView>
         )}
       </SafeAreaView>
@@ -770,6 +1171,163 @@ const styles = StyleSheet.create({
   description: {
     fontSize: 14,
     lineHeight: 21,
+  },
+  // Editions carousel bleeds to the full scroll width (the cover column
+  // above is centered/capped) so cards can actually scroll horizontally
+  // instead of being squeezed into the same narrow centered column.
+  fullBleedSection: {
+    width: '100%',
+  },
+  fullBleedLabel: {
+    marginLeft: Spacing.one,
+  },
+  editionsRow: {
+    gap: Spacing.three,
+    paddingHorizontal: Spacing.one,
+    paddingBottom: Spacing.one,
+  },
+  editionCard: {
+    width: 130,
+    borderRadius: Spacing.two,
+    borderWidth: 1,
+    padding: Spacing.two,
+  },
+  editionCoverWrap: {
+    width: '100%',
+    aspectRatio: 2 / 3,
+    borderRadius: Spacing.one,
+    overflow: 'hidden',
+    marginBottom: Spacing.two,
+  },
+  editionCover: {
+    width: '100%',
+    height: '100%',
+  },
+  editionLanguageBadge: {
+    position: 'absolute',
+    bottom: Spacing.one,
+    left: Spacing.one,
+    borderRadius: 3,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+  },
+  editionLanguageText: {
+    fontSize: 9,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    color: '#ffffff',
+  },
+  editionTitle: {
+    fontSize: 13,
+    lineHeight: 17,
+  },
+  editionMeta: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+  editionLoadMore: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.one,
+    minHeight: 130,
+    borderStyle: 'dashed',
+  },
+  ratingSection: {
+    borderRadius: Spacing.three,
+    borderWidth: 1,
+    padding: Spacing.three,
+  },
+  ratingEmpty: {
+    fontSize: 13,
+  },
+  ratingRow: {
+    paddingVertical: Spacing.two + 2,
+  },
+  ratingRowHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  ratingName: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13,
+  },
+  ratingReview: {
+    marginTop: Spacing.one,
+    marginLeft: 32 + Spacing.two,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  ratingDate: {
+    fontSize: 11,
+  },
+  reviewerAvatar: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+  },
+  reviewerAvatarFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reviewerAvatarInitial: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#ffffff',
+  },
+  starRow: {
+    flexDirection: 'row',
+    gap: 1,
+  },
+  communityHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: Spacing.three,
+    marginBottom: Spacing.three,
+  },
+  communityHeaderLeft: {
+    flex: 1,
+    minWidth: 0,
+  },
+  sortChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.one,
+    marginTop: Spacing.one,
+  },
+  sortChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: Spacing.four,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: Spacing.one,
+  },
+  sortChipText: {
+    fontSize: 11,
+  },
+  communityScoreBlock: {
+    alignItems: 'flex-end',
+    flexShrink: 0,
+  },
+  communityScore: {
+    fontSize: 26,
+    fontWeight: '700',
+    lineHeight: 30,
+  },
+  communityCount: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+  pagerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.three,
+    paddingVertical: Spacing.two,
   },
   modalBackdrop: {
     flex: 1,
