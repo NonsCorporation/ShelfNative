@@ -299,14 +299,18 @@ export default function MediaDetailScreen() {
   const [openSeason, setOpenSeason] = useState<number | null>(null);
 
   // Editions (books) — mirrors nons-library's MediaOne.tsx editions carousel,
-  // loaded a page at a time. Read-only here: no edition-switching (that also
-  // drives the displayed cover/details on web, out of scope for this pass).
+  // loaded a page at a time.
   const [editions, setEditions] = useState<Edition[]>([]);
   const [editionsTotal, setEditionsTotal] = useState(0);
   const [editionsLoading, setEditionsLoading] = useState(false);
   const [editionsLoadingMore, setEditionsLoadingMore] = useState(false);
   const editionsPageRef = useRef(0);
   const EDITIONS_PER_PAGE = 10;
+  // The edition the user has picked as "the one they're reading" — mirrors
+  // nons-library's editionId/chooseEdition. Drives the displayed cover/
+  // title/page-count, and (when the item is on the shelf) is persisted via
+  // PUT /api/shelf/:id/edition so it's remembered next visit.
+  const [selectedEditionId, setSelectedEditionId] = useState<number | null>(null);
 
   // Friends' ratings/reviews for this media item — loads once per page visit.
   const [friendReviews, setFriendReviews] = useState<CommunityReview[]>([]);
@@ -338,6 +342,15 @@ export default function MediaDetailScreen() {
   const [editingNote, setEditingNote] = useState(false);
   const [noteSaving, setNoteSaving] = useState(false);
 
+  // The selected edition overrides the work's own cover/title/page-count —
+  // mirrors nons-library's selectedEdition/coverUrl/displayTitle/totalPages.
+  // Computed up here (not just before render) so the cover-size effect and
+  // the progress calculations below can react to it too.
+  const selectedEdition = editions.find((e) => e.id === selectedEditionId) ?? null;
+  const coverUrl = selectedEdition?.cover_url || media?.cover_url;
+  const displayTitle = selectedEdition?.title || media?.title;
+  const totalPages = selectedEdition?.pages || media?.pages;
+
   const load = useCallback(async () => {
     try {
       const [mediaRes, shelfRes] = await Promise.all([libraryFetch(`/api/media/${id}`), libraryFetch('/api/shelf')]);
@@ -350,6 +363,7 @@ export default function MediaDetailScreen() {
         const entry = (shelfData.items ?? []).find((i: { media_id: number }) => i.media_id === mediaData.id);
         setShelfStatus(entry?.status ?? null);
         setUserNote(entry?.note ?? '');
+        setSelectedEditionId(entry?.edition_id ?? null);
       }
       setError(null);
     } catch {
@@ -366,10 +380,10 @@ export default function MediaDetailScreen() {
   }, [load]);
 
   useEffect(() => {
-    if (!media?.cover_url) return;
+    if (!coverUrl) return;
     let cancelled = false;
     RNImage.getSize(
-      media.cover_url,
+      coverUrl,
       (width, height) => {
         if (!cancelled && width > 0 && height > 0) setCoverRatio(width / height);
       },
@@ -378,7 +392,7 @@ export default function MediaDetailScreen() {
     return () => {
       cancelled = true;
     };
-  }, [media?.cover_url]);
+  }, [coverUrl]);
 
   // First page of editions, book-only — mirrors nons-library's MediaOne.tsx
   // (":259-274" in that file), which always refetches page 0 fresh on load
@@ -427,6 +441,30 @@ export default function MediaDetailScreen() {
       setEditionsLoadingMore(false);
     }
   }, [media, editionsLoadingMore, editionsTotal]);
+
+  // Select an edition as "the one I'm reading" — mirrors nons-library's
+  // chooseEdition: re-tapping the selected one clears it, and the choice is
+  // only persisted server-side once the item is actually on the shelf (an
+  // edition_id has nowhere to live otherwise).
+  const chooseEdition = useCallback(
+    async (edition: Edition) => {
+      if (!media) return;
+      const nextId = selectedEditionId === edition.id ? null : edition.id;
+      setSelectedEditionId(nextId);
+      if (shelfStatus !== null) {
+        try {
+          await libraryFetch(`/api/shelf/${media.id}/edition`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ edition_id: nextId ?? 0 }),
+          });
+        } catch {
+          // best-effort — a refresh will show the true saved value
+        }
+      }
+    },
+    [media, selectedEditionId, shelfStatus]
+  );
 
   // The viewer's own rating/review — mirrors nons-library's getItem/getSignals
   // (libraryService.ts), which read both off GET /api/media/:id/rating's
@@ -598,7 +636,7 @@ export default function MediaDetailScreen() {
           const page = data.items?.[0]?.page ?? 0;
           if (!page || cancelled) return;
           setLatestPage(page);
-          const total = media.pages ?? 0;
+          const total = totalPages ?? 0;
           setProgressLabel(total > 0 ? `page ${page}/${total}` : `page ${page}`);
         } else if (media.type === 'series') {
           const res = await libraryFetch(`/api/media/${media.id}/episodes`);
@@ -616,7 +654,7 @@ export default function MediaDetailScreen() {
     return () => {
       cancelled = true;
     };
-  }, [media, shelfStatus]);
+  }, [media, shelfStatus, totalPages]);
 
   const changeStatus = useCallback(
     async (status: ShelfStatus) => {
@@ -746,7 +784,7 @@ export default function MediaDetailScreen() {
     if (!Number.isFinite(page) || page <= 0) return;
     setSavingProgress(true);
     try {
-      const total = media.pages ?? 0;
+      const total = totalPages ?? 0;
       const pct = total > 0 ? Math.min(100, Math.round((page / total) * 100)) : 0;
       await libraryFetch('/api/activity/progress', {
         method: 'POST',
@@ -761,7 +799,7 @@ export default function MediaDetailScreen() {
     } finally {
       setSavingProgress(false);
     }
-  }, [media, pageInput]);
+  }, [media, pageInput, totalPages]);
 
   const toggleEpisode = useCallback(
     async (episodeId: number, watched: boolean) => {
@@ -811,7 +849,7 @@ export default function MediaDetailScreen() {
           <ScrollView contentContainerStyle={styles.scrollContent}>
             <View style={[styles.coverWrap, { width: coverWidth, aspectRatio: coverRatio }]}>
               <Image
-                source={media.cover_url ? { uri: media.cover_url } : undefined}
+                source={coverUrl ? { uri: coverUrl } : undefined}
                 style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}
                 contentFit="cover"
               />
@@ -825,13 +863,13 @@ export default function MediaDetailScreen() {
               {media.type === 'movie' && media.duration_min ? (
                 <Text style={[styles.metaText, { color: theme.textSecondary }]}>{media.duration_min} min</Text>
               ) : null}
-              {media.type === 'book' && media.pages ? (
-                <Text style={[styles.metaText, { color: theme.textSecondary }]}>{media.pages} pages</Text>
+              {media.type === 'book' && totalPages ? (
+                <Text style={[styles.metaText, { color: theme.textSecondary }]}>{totalPages} pages</Text>
               ) : null}
             </View>
 
             <ThemedText type="title" style={styles.title}>
-              {media.title}
+              {displayTitle}
             </ThemedText>
             {creatorLine(media) && (
               <ThemedText themeColor="textSecondary" style={styles.byline}>
@@ -898,9 +936,12 @@ export default function MediaDetailScreen() {
             )}
 
             {/* Editions (Goodreads-style carousel), book-only — mirrors
-                nons-library's MediaOne.tsx editions section, minus the
-                edition-switching/ISBN-search behavior (read-only display
-                here; selecting an edition doesn't change the page). */}
+                nons-library's MediaOne.tsx editions section. Tapping an
+                edition selects it as "the one I'm reading" (chooseEdition):
+                the cover/title/page-count above switch to that printing, and
+                — once the book is on the shelf — the choice is persisted via
+                PUT /api/shelf/:id/edition. Re-tapping the selected one clears
+                it. No ISBN-search box here, unlike web (out of scope). */}
             {media.type === 'book' && (editionsLoading || editions.length > 0) && (
               <View style={[styles.section, styles.fullBleedSection]}>
                 <ThemedText type="smallBold" themeColor="textSecondary" style={[styles.sectionLabel, styles.fullBleedLabel]}>
@@ -912,33 +953,48 @@ export default function MediaDetailScreen() {
                   </ThemedText>
                 ) : (
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.editionsRow}>
-                    {editions.map((e) => (
-                      <View
-                        key={e.id}
-                        style={[styles.editionCard, { borderColor: theme.backgroundSelected, backgroundColor: theme.backgroundElement }]}>
-                        <View style={[styles.editionCoverWrap, { backgroundColor: theme.backgroundSelected }]}>
-                          <Image
-                            source={e.cover_url || media.cover_url ? { uri: e.cover_url || media.cover_url } : undefined}
-                            style={styles.editionCover}
-                            contentFit="cover"
-                          />
-                          {e.language && (
-                            <View style={styles.editionLanguageBadge}>
-                              <Text style={styles.editionLanguageText}>{e.language}</Text>
-                            </View>
-                          )}
-                        </View>
-                        <Text numberOfLines={2} style={[styles.editionTitle, { color: theme.text }]}>
-                          {e.title || media.title}
-                        </Text>
-                        <Text numberOfLines={1} style={[styles.editionMeta, { color: theme.textSecondary }]}>
-                          {[e.publisher, e.published_year, e.pages ? `${e.pages}p` : undefined].filter(Boolean).join(' · ') || ' '}
-                        </Text>
-                        <Text numberOfLines={1} style={[styles.editionMeta, { color: theme.textSecondary }]}>
-                          {e.isbn13 || e.isbn10 ? `ISBN ${e.isbn13 || e.isbn10}` : ' '}
-                        </Text>
-                      </View>
-                    ))}
+                    {editions.map((e) => {
+                      const isSelected = selectedEditionId === e.id;
+                      return (
+                        <Pressable
+                          key={e.id}
+                          onPress={() => chooseEdition(e)}
+                          style={[
+                            styles.editionCard,
+                            {
+                              borderColor: isSelected ? NONS_PRIMARY : theme.backgroundSelected,
+                              backgroundColor: theme.backgroundElement,
+                            },
+                          ]}>
+                          <View style={[styles.editionCoverWrap, { backgroundColor: theme.backgroundSelected }]}>
+                            <Image
+                              source={e.cover_url || media.cover_url ? { uri: e.cover_url || media.cover_url } : undefined}
+                              style={styles.editionCover}
+                              contentFit="cover"
+                            />
+                            {e.language && (
+                              <View style={styles.editionLanguageBadge}>
+                                <Text style={styles.editionLanguageText}>{e.language}</Text>
+                              </View>
+                            )}
+                            {isSelected && (
+                              <View style={[styles.editionSelectedBadge, { backgroundColor: NONS_PRIMARY }]}>
+                                <SymbolView name={CHECK_ICON} tintColor="#ffffff" size={12} />
+                              </View>
+                            )}
+                          </View>
+                          <Text numberOfLines={2} style={[styles.editionTitle, { color: theme.text }]}>
+                            {e.title || media.title}
+                          </Text>
+                          <Text numberOfLines={1} style={[styles.editionMeta, { color: theme.textSecondary }]}>
+                            {[e.publisher, e.published_year, e.pages ? `${e.pages}p` : undefined].filter(Boolean).join(' · ') || ' '}
+                          </Text>
+                          <Text numberOfLines={1} style={[styles.editionMeta, { color: theme.textSecondary }]}>
+                            {e.isbn13 || e.isbn10 ? `ISBN ${e.isbn13 || e.isbn10}` : ' '}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
                     {hasMoreEditions && (
                       <Pressable
                         onPress={loadMoreEditions}
@@ -1501,20 +1557,20 @@ export default function MediaDetailScreen() {
                     value={pageInput}
                     onChangeText={setPageInput}
                     keyboardType="number-pad"
-                    placeholder={media.pages ? `0 – ${media.pages}` : 'Page'}
+                    placeholder={totalPages ? `0 – ${totalPages}` : 'Page'}
                     placeholderTextColor={theme.textSecondary}
                     style={[styles.progressInput, { backgroundColor: theme.background, color: theme.text }]}
                   />
-                  {media.pages ? <Text style={{ color: theme.textSecondary }}> / {media.pages}</Text> : null}
+                  {totalPages ? <Text style={{ color: theme.textSecondary }}> / {totalPages}</Text> : null}
                 </View>
 
-                {media.pages && pageInput.trim() ? (
+                {totalPages && pageInput.trim() ? (
                   <View style={[styles.progressTrack, { backgroundColor: theme.backgroundSelected }]}>
                     <View
                       style={[
                         styles.progressFill,
                         {
-                          width: `${Math.min(100, Math.max(0, Math.round(((parseInt(pageInput, 10) || 0) / media.pages) * 100)))}%`,
+                          width: `${Math.min(100, Math.max(0, Math.round(((parseInt(pageInput, 10) || 0) / totalPages) * 100)))}%`,
                         },
                       ]}
                     />
@@ -1730,6 +1786,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 5,
     paddingVertical: 1,
     backgroundColor: 'rgba(0,0,0,0.6)',
+  },
+  editionSelectedBadge: {
+    position: 'absolute',
+    top: Spacing.one,
+    right: Spacing.one,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   editionLanguageText: {
     fontSize: 9,
