@@ -1,8 +1,9 @@
 import { Image } from 'expo-image';
 import { Link } from 'expo-router';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
-import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   Modal,
   Pressable,
@@ -125,6 +126,14 @@ const SORT_DESC_ICON = { ios: 'arrow.down' as const, android: 'arrow_downward' a
 const GRID_VIEW_ICON = { ios: 'square.grid.2x2' as const, android: 'grid_view' as const, web: 'grid_view' as const };
 const LIST_VIEW_ICON = { ios: 'list.bullet' as const, android: 'view_list' as const, web: 'view_list' as const };
 
+// nons-library-server's GET /api/shelf now filters/sorts/paginates server-side
+// (status, type, collection_id, q, rated_only, reviewed_only, sort, dir,
+// limit, offset — see buildShelfParams below), so this screen fetches one
+// page at a time instead of everything-then-filter-client-side. Surfaced as
+// FlatList infinite-scroll (onEndReached) rather than nons-library web's
+// page-number UI, which reads more naturally on mobile.
+const PAGE_SIZE = 24;
+
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'added', label: 'Recently added' },
   { value: 'rating', label: 'Rating' },
@@ -138,21 +147,6 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
 function shortDate(unixSeconds: number): string {
   const d = new Date(unixSeconds * 1000);
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-}
-
-function compareItems(a: ShelfItem, b: ShelfItem, key: SortKey, ratings: Map<number, RatingInfo>): number {
-  switch (key) {
-    case 'added':
-      return a.created_at - b.created_at;
-    case 'rating':
-      return (ratings.get(a.media_id)?.value ?? 0) - (ratings.get(b.media_id)?.value ?? 0);
-    case 'title':
-      return a.media.title.localeCompare(b.media.title);
-    case 'year':
-      return (a.media.year ?? 0) - (b.media.year ?? 0);
-    case 'finished':
-      return (a.finished_at ?? 0) - (b.finished_at ?? 0);
-  }
 }
 
 // Bordered pill matching nons-library's mobile shelf/collection chips
@@ -367,6 +361,8 @@ export default function LibraryScreen() {
   const { isAuthenticated, isLoading: authLoading } = useAuth();
   const { width } = useWindowDimensions();
   const [items, setItems] = useState<ShelfItem[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [ratings, setRatings] = useState<Map<number, RatingInfo>>(new Map());
   const [progressMap, setProgressMap] = useState<Map<number, ItemProgress>>(new Map());
@@ -374,7 +370,16 @@ export default function LibraryScreen() {
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
+  // Bound to the search TextInput directly, for instant keystroke feedback;
+  // `query` (debounced below) is what actually goes to the server, so typing
+  // doesn't fire a request per character.
+  const [queryInput, setQueryInput] = useState('');
   const [query, setQuery] = useState('');
+  useEffect(() => {
+    const id = setTimeout(() => setQuery(queryInput), 300);
+    return () => clearTimeout(id);
+  }, [queryInput]);
+
   // Empty set = no type filter (search all types) — a book/movie/series icon
   // toggle row, not the exclusive "all/book/movie/series" radio nons-library
   // uses on web.
@@ -397,21 +402,42 @@ export default function LibraryScreen() {
     });
   }, []);
 
-  // Fetches everything in one go and filters/sorts client-side, same as
-  // nons-library's own Library screen — /api/shelf has no search/sort/type
-  // query params, only `status` and `collection_id`. Collections and ratings
-  // are supplementary (stats + the "Rated" filter): if either fails, degrade
-  // gracefully rather than blocking the whole screen on the shelf fetch.
+  // Builds the query string for the current filters/sort — nons-library-
+  // server's /api/shelf now does the filtering/sorting/pagination itself
+  // (status, type — comma-separated for this screen's multi-select, collection_id,
+  // q, rated_only, reviewed_only, sort, dir, limit, offset), so this screen no
+  // longer fetches everything and slices client-side.
+  const buildShelfParams = useCallback(
+    (offset: number) => {
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
+      if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (selectedTypes.size > 0) params.set('type', [...selectedTypes].join(','));
+      if (collectionId !== null) params.set('collection_id', String(collectionId));
+      if (query.trim()) params.set('q', query.trim());
+      if (ratedOnly) params.set('rated_only', '1');
+      if (reviewedOnly) params.set('reviewed_only', '1');
+      params.set('sort', sortKey);
+      params.set('dir', sortDir);
+      return params;
+    },
+    [statusFilter, selectedTypes, collectionId, query, ratedOnly, reviewedOnly, sortKey, sortDir]
+  );
+
+  // The first page for the current filters/sort — refetched (replacing
+  // `items`) whenever any of them change. Collections/ratings are
+  // supplementary (collection chips + the "Rated" filter/star display): if
+  // either fails, degrade gracefully rather than blocking the whole screen.
   const load = useCallback(async () => {
     try {
       const [shelfRes, collectionsRes, ratingsRes] = await Promise.all([
-        libraryFetch('/api/shelf'),
+        libraryFetch(`/api/shelf?${buildShelfParams(0)}`),
         libraryFetch('/api/collections'),
         libraryFetch('/api/ratings'),
       ]);
       if (!shelfRes.ok) throw new Error(`request failed (${shelfRes.status})`);
       const shelfData = await shelfRes.json();
       setItems(shelfData.items ?? []);
+      setTotal(shelfData.total ?? 0);
 
       if (collectionsRes.ok) {
         const collectionsData = await collectionsRes.json();
@@ -436,8 +462,56 @@ export default function LibraryScreen() {
     } catch {
       setError("Couldn't load your library");
     }
+  }, [buildShelfParams]);
+
+  // Appends the next page — bounded to a single in-flight request at a time,
+  // and to whatever `total` the last fetch reported.
+  const loadMore = useCallback(async () => {
+    if (loadingMore || !items || items.length >= total) return;
+    setLoadingMore(true);
+    try {
+      const res = await libraryFetch(`/api/shelf?${buildShelfParams(items.length)}`);
+      if (res.ok) {
+        const data = await res.json();
+        const more: ShelfItem[] = data.items ?? [];
+        setItems((prev) => [...(prev ?? []), ...more]);
+        setTotal(data.total ?? total);
+      }
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, items, total, buildShelfParams]);
+
+  // Header stats always reflect the whole library, not the current filter
+  // view (matches nons-library's summary cards) — now that the main fetch is
+  // itself filtered, these come from five lightweight count-only requests
+  // (limit=1, so only .total is used) instead of counting the full items array.
+  const [stats, setStats] = useState({ total: 0, books: 0, movies: 0, series: 0, rated: 0 });
+  const loadStats = useCallback(async () => {
+    const countOf = async (params: string) => {
+      try {
+        const res = await libraryFetch(`/api/shelf?limit=1&${params}`);
+        if (!res.ok) return 0;
+        const data = await res.json();
+        return typeof data.total === 'number' ? data.total : 0;
+      } catch {
+        return 0;
+      }
+    };
+    const [all, books, movies, series, rated] = await Promise.all([
+      countOf(''),
+      countOf('type=book'),
+      countOf('type=movie'),
+      countOf('type=series'),
+      countOf('rated_only=1'),
+    ]);
+    setStats({ total: all, books, movies, series, rated });
   }, []);
 
+  // load() is itself a dependency of this effect, and its identity changes
+  // whenever a filter/sort/query changes (via buildShelfParams) — so this
+  // effect doubles as "refetch page 1 whenever the active filters change",
+  // no separate reset effect needed.
   useEffect(() => {
     // Wrapped in an IIFE, not called directly: react-hooks/set-state-in-effect
     // flags a setState-triggering call made straight from the effect body.
@@ -448,16 +522,43 @@ export default function LibraryScreen() {
     }
   }, [isAuthenticated, load]);
 
+  // Stats are independent of the active filters (always the whole library),
+  // so this only needs to run once per sign-in, not on every filter change.
+  useEffect(() => {
+    // Wrapped in an IIFE, not called directly: react-hooks/set-state-in-effect
+    // flags a setState-triggering call made straight from the effect body.
+    if (isAuthenticated) {
+      (async () => {
+        await loadStats();
+      })();
+    }
+  }, [isAuthenticated, loadStats]);
+
   // Real per-item progress/dates for the list view — mirrors nons-library's
   // own effect (Library.tsx:139-171): one request per active book/series item
   // (page count or watched-episode count) and per finished item (read dates).
   // Movies are excluded from progress, same as web — there's no "page" or
   // "episode" concept for a single film, just watched/not-watched.
+  //
+  // Tracks which media ids have already been fetched — now that `items`
+  // grows page by page (loadMore) instead of arriving all at once, this
+  // effect re-runs on every appended page, and without this it would
+  // needlessly re-fetch progress/dates for every item loaded so far, not
+  // just the new ones. onRefresh clears both sets so a pull-to-refresh still
+  // gets genuinely fresh progress.
+  const fetchedProgressIds = useRef<Set<number>>(new Set());
+  const fetchedDateIds = useRef<Set<number>>(new Set());
   useEffect(() => {
     if (!items) return;
     let cancelled = false;
-    const active = items.filter((i) => i.status === 'active' && (i.media.type === 'book' || i.media.type === 'series'));
-    const done = items.filter((i) => i.status === 'done');
+    const active = items.filter(
+      (i) =>
+        i.status === 'active' &&
+        (i.media.type === 'book' || i.media.type === 'series') &&
+        !fetchedProgressIds.current.has(i.media_id)
+    );
+    const done = items.filter((i) => i.status === 'done' && !fetchedDateIds.current.has(i.media_id));
+    if (active.length === 0 && done.length === 0) return;
 
     (async () => {
       const [progressResults, dateResults] = await Promise.all([
@@ -506,13 +607,23 @@ export default function LibraryScreen() {
       ]);
       if (cancelled) return;
 
-      const pMap = new Map<number, ItemProgress>();
-      for (const [id, p] of progressResults) if (p) pMap.set(id, p);
-      setProgressMap(pMap);
+      setProgressMap((prev) => {
+        const next = new Map(prev);
+        for (const [id, p] of progressResults) {
+          fetchedProgressIds.current.add(id);
+          if (p) next.set(id, p);
+        }
+        return next;
+      });
 
-      const dMap = new Map<number, ReadDatesInfo>();
-      for (const [id, d] of dateResults) if (d) dMap.set(id, d);
-      setFinishedDatesMap(dMap);
+      setFinishedDatesMap((prev) => {
+        const next = new Map(prev);
+        for (const [id, d] of dateResults) {
+          fetchedDateIds.current.add(id);
+          if (d) next.set(id, d);
+        }
+        return next;
+      });
     })();
 
     return () => {
@@ -522,44 +633,14 @@ export default function LibraryScreen() {
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await load();
+    // Clear the "already fetched" tracking so the progress/dates effect
+    // re-fetches everything fresh for whatever page comes back, instead of
+    // treating previously-seen media ids as already covered.
+    fetchedProgressIds.current.clear();
+    fetchedDateIds.current.clear();
+    await Promise.all([load(), loadStats()]);
     setRefreshing(false);
-  }, [load]);
-
-  // Stats always reflect the whole library, not the current filter view —
-  // matches nons-library's summary cards.
-  const stats = useMemo(() => {
-    const all = items ?? [];
-    return {
-      total: all.length,
-      books: all.filter((i) => i.media.type === 'book').length,
-      movies: all.filter((i) => i.media.type === 'movie').length,
-      series: all.filter((i) => i.media.type === 'series').length,
-      rated: all.filter((i) => (ratings.get(i.media_id)?.value ?? 0) > 0).length,
-    };
-  }, [items, ratings]);
-
-  const filteredItems = useMemo(() => {
-    let list = items ?? [];
-    if (selectedTypes.size > 0) list = list.filter((i) => selectedTypes.has(i.media.type));
-    if (statusFilter !== 'all') list = list.filter((i) => i.status === statusFilter);
-    if (ratedOnly) list = list.filter((i) => (ratings.get(i.media_id)?.value ?? 0) > 0);
-    if (reviewedOnly) list = list.filter((i) => !!ratings.get(i.media_id)?.review?.trim());
-    if (collectionId !== null) list = list.filter((i) => i.collection_ids?.includes(collectionId));
-
-    const q = query.trim().toLowerCase();
-    if (q) {
-      list = list.filter((i) => {
-        const creator = i.media.type === 'book' ? i.media.author : i.media.director;
-        return i.media.title.toLowerCase().includes(q) || (creator ? creator.toLowerCase().includes(q) : false);
-      });
-    }
-
-    return [...list].sort((a, b) => {
-      const cmp = compareItems(a, b, sortKey, ratings);
-      return sortDir === 'asc' ? cmp : -cmp;
-    });
-  }, [items, selectedTypes, statusFilter, ratedOnly, reviewedOnly, collectionId, query, sortKey, sortDir, ratings]);
+  }, [load, loadStats]);
 
   const horizontalPadding = Spacing.three;
   const gap = Spacing.three;
@@ -590,7 +671,9 @@ export default function LibraryScreen() {
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <FlatList
           key={`${view}-${columns}`}
-          data={filteredItems}
+          data={items ?? []}
+          onEndReached={loadMore}
+          onEndReachedThreshold={0.5}
           numColumns={view === 'grid' ? columns : 1}
           keyExtractor={(item) => String(item.id)}
           style={styles.list}
@@ -620,8 +703,8 @@ export default function LibraryScreen() {
               </View>
 
               <TextInput
-                value={query}
-                onChangeText={setQuery}
+                value={queryInput}
+                onChangeText={setQueryInput}
                 placeholder="Search your library"
                 placeholderTextColor={theme.textSecondary}
                 style={[styles.searchInput, { backgroundColor: theme.backgroundElement, color: theme.text }]}
@@ -764,6 +847,15 @@ export default function LibraryScreen() {
               </ThemedText>
             )
           }
+          ListFooterComponent={
+            loadingMore ? (
+              <ActivityIndicator style={styles.footerText} color={theme.textSecondary} />
+            ) : items && items.length < total ? (
+              <ThemedText themeColor="textSecondary" style={styles.footerText}>
+                Showing {items.length} of {total}
+              </ThemedText>
+            ) : null
+          }
           renderItem={({ item }) =>
             view === 'list' ? (
               <Link href={{ pathname: '/media/[id]', params: { id: String(item.media_id) } }} asChild>
@@ -886,6 +978,11 @@ const styles = StyleSheet.create({
   centerText: {
     textAlign: 'center',
     paddingVertical: Spacing.four,
+  },
+  footerText: {
+    textAlign: 'center',
+    fontSize: 12,
+    paddingVertical: Spacing.three,
   },
   toolbar: {
     gap: Spacing.three,

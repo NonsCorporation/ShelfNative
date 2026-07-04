@@ -8,7 +8,13 @@ import { CustomTabBar } from '@/components/custom-tab-bar';
 // tabBar instead.
 export default function AppTabs() {
   return (
-    <Tabs tabBar={(props) => <CustomTabBar {...props} />} screenOptions={{ headerShown: false }}>
+    <Tabs
+      tabBar={(props) => <CustomTabBar {...props} />}
+      // Bottom-tabs has no transition at all by default (switching is an
+      // instant swap) — 'shift' cross-fades the outgoing/incoming screens
+      // with a slight lateral shift, closer to how iOS itself animates tab
+      // switches than a hard cut.
+      screenOptions={{ headerShown: false, animation: 'shift' }}>
       <Tabs.Screen name="home" options={{ title: 'Home' }} />
       <Tabs.Screen name="discover" options={{ title: 'Discover' }} />
       <Tabs.Screen name="index" options={{ title: 'Library' }} />

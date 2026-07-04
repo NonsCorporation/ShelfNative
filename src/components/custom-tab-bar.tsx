@@ -1,9 +1,17 @@
 import type { BottomTabBarProps } from 'expo-router/build/react-navigation/bottom-tabs/types';
+import { GlassView, isGlassEffectAPIAvailable } from 'expo-glass-effect';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Spacing } from '@/constants/theme';
+
+// GlassView renders Apple's real iOS 26 Liquid Glass material (UIVisualEffect
+// View) — falls back to a plain View everywhere else, per expo-glass-effect's
+// own docs. isGlassEffectAPIAvailable() is the officially recommended guard
+// (some iOS 26 betas exposed the type without the underlying API, which
+// crashes on use) rather than trusting the fallback alone.
+const GLASS_AVAILABLE = isGlassEffectAPIAvailable();
 
 // Ported from nons-library's mobile bottom nav (components/layout/Header.tsx
 // ~L235-380): a floating pill, centered and inset from the bottom, rather
@@ -44,40 +52,56 @@ export function CustomTabBar({ state, descriptors, navigation }: BottomTabBarPro
   const scheme = useColorScheme();
   const colors = PILL_COLORS[scheme === 'dark' ? 'dark' : 'light'];
 
+  const pillStyle = [styles.pill, { backgroundColor: colors.bg, borderColor: colors.border }];
+  const tabs = (
+    <>
+      {TAB_ORDER.map((tab) => {
+        const routeIndex = state.routes.findIndex((r) => r.name === tab.name);
+        if (routeIndex === -1) return null;
+        const route = state.routes[routeIndex];
+        const focused = state.index === routeIndex;
+        const options = descriptors[route.key]?.options;
+        const label = typeof options?.title === 'string' ? options.title : tab.label;
+
+        function onPress() {
+          const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+          if (!focused && !event.defaultPrevented) {
+            navigation.navigate(route.name);
+          }
+        }
+
+        return (
+          <Pressable
+            key={route.key}
+            onPress={onPress}
+            style={[
+              styles.tabButton,
+              focused && { backgroundColor: colors.activeBg, borderColor: colors.activeBorder },
+            ]}>
+            <SymbolView name={tab.icon} tintColor={focused ? colors.text : colors.textMuted} size={22} />
+            <Text style={[styles.tabLabel, { color: focused ? colors.text : colors.textMuted }]}>{label}</Text>
+          </Pressable>
+        );
+      })}
+    </>
+  );
+
   return (
     <View
       pointerEvents="box-none"
       style={[styles.wrap, { bottom: Math.max(insets.bottom, Spacing.two) + Spacing.two }]}>
-      <View style={[styles.pill, { backgroundColor: colors.bg, borderColor: colors.border }]}>
-        {TAB_ORDER.map((tab) => {
-          const routeIndex = state.routes.findIndex((r) => r.name === tab.name);
-          if (routeIndex === -1) return null;
-          const route = state.routes[routeIndex];
-          const focused = state.index === routeIndex;
-          const options = descriptors[route.key]?.options;
-          const label = typeof options?.title === 'string' ? options.title : tab.label;
-
-          function onPress() {
-            const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-            if (!focused && !event.defaultPrevented) {
-              navigation.navigate(route.name);
-            }
-          }
-
-          return (
-            <Pressable
-              key={route.key}
-              onPress={onPress}
-              style={[
-                styles.tabButton,
-                focused && { backgroundColor: colors.activeBg, borderColor: colors.activeBorder },
-              ]}>
-              <SymbolView name={tab.icon} tintColor={focused ? colors.text : colors.textMuted} size={22} />
-              <Text style={[styles.tabLabel, { color: focused ? colors.text : colors.textMuted }]}>{label}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      {/* GlassView renders Apple's real iOS 26 Liquid Glass material; the
+          rgba tint in pillStyle is both the everyday look (Android, iOS <
+          26) and GlassView's own visual fallback, so the bar reads the same
+          either way — GlassView on top just adds the real frosted blur and
+          touch-reactive squish where the OS actually supports it. */}
+      {GLASS_AVAILABLE ? (
+        <GlassView glassEffectStyle="regular" isInteractive style={pillStyle}>
+          {tabs}
+        </GlassView>
+      ) : (
+        <View style={pillStyle}>{tabs}</View>
+      )}
     </View>
   );
 }
