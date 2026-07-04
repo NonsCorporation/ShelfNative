@@ -20,7 +20,7 @@ import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/contexts/auth-context';
 import { useTheme } from '@/hooks/use-theme';
-import { STAR_ICON, starStates, relativeTime } from '@/lib/activity';
+import { relativeTime } from '@/lib/activity';
 import { libraryFetch } from '@/lib/api';
 import { creatorLine, MediaType, NONS_PRIMARY, shelfOptionLabel, ShelfStatus, STATUS_COLOR, TYPE_SYMBOL } from '@/lib/media';
 import { colorFor, CommunityReview, getFriendIds, getReviews, ReviewSort, ReviewsPage } from '@/lib/reviews';
@@ -47,15 +47,53 @@ const REVIEW_SORTS: { key: ReviewSort; label: string }[] = [
 const REVIEWS_PER_PAGE = 10;
 const EMPTY_REVIEWS_PAGE: ReviewsPage = { items: [], total: 0, average: 0, count: 0 };
 
+// How full star `i` (0-indexed) should read for a 0-10 rating value, at
+// half-star steps — same math as lib/activity.ts's starStates(), just
+// expressed as a 0/0.5/1 fill fraction instead of a named state.
+function starFraction(value: number, i: number): number {
+  const starValue = (i + 1) * 2;
+  if (value >= starValue) return 1;
+  if (value === starValue - 1) return 0.5;
+  return 0;
+}
+
+// A single star rendered as a plain "★" character with a color-clipped
+// overlay, rather than swapping between separate filled/half/outline glyphs
+// from expo-symbols. On Android, expo-symbols only exposes a font *weight*
+// axis for Material Symbols (no fill toggle), so "filled" vs "outline" star
+// codepoints can render visually identical there regardless of tintColor —
+// this sidesteps that entirely by using ordinary Text color, which always
+// applies reliably on every platform.
+function StarCell({ fraction, size, theme }: { fraction: number; size: number; theme: ReturnType<typeof useTheme> }) {
+  return (
+    <View style={{ width: size, height: size }}>
+      <Text style={[styles.starGlyph, { width: size, fontSize: size, lineHeight: size, color: theme.textSecondary }]}>★</Text>
+      {fraction > 0 && (
+        // The clip window's width is fixed pixels, not a percentage — a
+        // percentage width here would resize (and re-center) the Text inside
+        // it rather than crop a fixed glyph, so a "half" star could render as
+        // a complete star squeezed into the left half instead of being cut
+        // at the true midpoint. Giving the inner Text the *same* explicit
+        // `width: size` as the base layer keeps both glyphs laid out
+        // identically; only how much of that fixed glyph the window reveals
+        // changes with `fraction`.
+        <View style={{ position: 'absolute', top: 0, left: 0, bottom: 0, width: size * fraction, overflow: 'hidden' }}>
+          <Text style={[styles.starGlyph, { width: size, fontSize: size, lineHeight: size, color: NONS_PRIMARY }]}>★</Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
 // Read-only five-star row at half-star steps from a 0-10 value — shared by
 // the Friends and Community sections below. Mirrors ActivityCard's local
 // StarRow (src/components/activity-card.tsx), which renders the same feed
 // rating value; kept as its own copy here since that one isn't exported.
-function StarRow({ value, theme }: { value: number; theme: ReturnType<typeof useTheme> }) {
+function StarRow({ value, size = 13, theme }: { value: number; size?: number; theme: ReturnType<typeof useTheme> }) {
   return (
     <View style={styles.starRow}>
-      {starStates(value).map((state, i) => (
-        <SymbolView key={i} name={STAR_ICON[state]} tintColor={state === 'empty' ? theme.textSecondary : NONS_PRIMARY} size={13} />
+      {[0, 1, 2, 3, 4].map((i) => (
+        <StarCell key={i} fraction={starFraction(value, i)} size={size} theme={theme} />
       ))}
     </View>
   );
@@ -111,8 +149,8 @@ function Pager({
 
 // Editable five-star row at half-star steps — mirrors nons-library's
 // StarsSelector.tsx (each star split into a left/right tap zone for
-// half/full increments) but built from the same STAR_ICON/starStates this
-// file already uses for the read-only rows, rather than a separate widget.
+// half/full increments), built on the same StarCell glyph-overlay as the
+// read-only row above rather than expo-symbols icons.
 function EditableStarRow({
   value,
   onChange,
@@ -127,9 +165,9 @@ function EditableStarRow({
   return (
     <View style={styles.editableRatingRow}>
       <View style={styles.editableStarsGroup}>
-        {starStates(value).map((state, i) => (
+        {[0, 1, 2, 3, 4].map((i) => (
           <View key={i} style={styles.editableStarCell}>
-            <SymbolView name={STAR_ICON[state]} tintColor={state === 'empty' ? theme.textSecondary : NONS_PRIMARY} size={26} />
+            <StarCell fraction={starFraction(value, i)} size={26} theme={theme} />
             <View style={styles.editableStarHitOverlay}>
               <Pressable style={styles.editableStarHitHalf} onPress={() => onChange(i * 2 + 1)} hitSlop={4} />
               <Pressable style={styles.editableStarHitHalf} onPress={() => onChange(i * 2 + 2)} hitSlop={4} />
@@ -1543,6 +1581,10 @@ const styles = StyleSheet.create({
   starRow: {
     flexDirection: 'row',
     gap: 1,
+  },
+  starGlyph: {
+    textAlign: 'center',
+    includeFontPadding: false,
   },
   communityHeader: {
     flexDirection: 'row',
