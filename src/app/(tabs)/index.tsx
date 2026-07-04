@@ -39,6 +39,18 @@ interface Media {
   description?: string;
 }
 
+// Mirrors nons-library-server's EditionRef nested on a shelf entry — the
+// same shape media/[id].tsx's chooseEdition() persists via
+// PUT /api/shelf/:id/edition. When set, its cover/title/pages should
+// override the work's own, same as the detail page.
+interface EditionRef {
+  id: number;
+  title?: string;
+  cover_url?: string;
+  pages?: number;
+  language?: string;
+}
+
 interface ShelfItem {
   id: number;
   media_id: number;
@@ -47,6 +59,8 @@ interface ShelfItem {
   finished_at: number;
   collection_ids?: number[];
   media: Media;
+  edition_id?: number;
+  edition?: EditionRef;
 }
 
 interface Collection {
@@ -234,12 +248,16 @@ function ListCard({
   // instead of in the separate right-hand indicator column, to avoid
   // showing it twice.
   const hasDoneDates = item.status === 'done' && !!dates?.finishedAt;
+  // The edition picked on the detail page overrides the work's own cover/
+  // title — mirrors nons-library's MediaCard.tsx using editionCover/Title.
+  const coverUrl = item.edition?.cover_url || item.media.cover_url;
+  const displayTitle = item.edition?.title || item.media.title;
 
   return (
     <ThemedView type="backgroundElement" style={styles.listCard}>
       <View style={styles.listCoverWrap}>
         <Image
-          source={item.media.cover_url ? { uri: item.media.cover_url } : undefined}
+          source={coverUrl ? { uri: coverUrl } : undefined}
           style={[styles.listCover, { backgroundColor: theme.backgroundSelected }]}
           contentFit="cover"
         />
@@ -259,7 +277,7 @@ function ListCard({
           </Text>
         </View>
         <ThemedText type="smallBold" numberOfLines={1} style={styles.listCardTitle}>
-          {item.media.title}
+          {displayTitle}
         </ThemedText>
         {creatorLine(item.media) && (
           <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
@@ -452,7 +470,7 @@ export default function LibraryScreen() {
                 const data = await res.json();
                 const page = data.items?.[0]?.page ?? 0;
                 if (!page) return [i.media_id, null];
-                const total = i.media.pages ?? 0;
+                const total = i.edition?.pages ?? i.media.pages ?? 0;
                 const pct =
                   total > 0 ? Math.min(100, Math.round((page / total) * 100)) : (data.items?.[0]?.progress_pct ?? 0);
                 return [i.media_id, { label: total > 0 ? `page ${page}/${total}` : `page ${page}`, pct }];
@@ -764,7 +782,11 @@ export default function LibraryScreen() {
                   <ThemedView type="backgroundElement" style={styles.card}>
                     <View style={styles.coverWrap}>
                       <Image
-                        source={item.media.cover_url ? { uri: item.media.cover_url } : undefined}
+                        source={
+                          item.edition?.cover_url || item.media.cover_url
+                            ? { uri: item.edition?.cover_url || item.media.cover_url }
+                            : undefined
+                        }
                         style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}
                         contentFit="cover"
                       />
@@ -788,7 +810,7 @@ export default function LibraryScreen() {
 
                     <View style={styles.cardBody}>
                       <ThemedText type="smallBold" numberOfLines={2} style={styles.cardTitle}>
-                        {item.media.title}
+                        {item.edition?.title || item.media.title}
                       </ThemedText>
                       {creatorLine(item.media) && (
                         <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
