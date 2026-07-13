@@ -11,12 +11,13 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import AwardsSection from '@/components/awards-section';
+import CastCrewSection from '@/components/cast-crew-section';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -188,6 +189,10 @@ function EditableStarRow({
 
 const STATUS_ORDER: ShelfStatus[] = ['wishlist', 'active', 'done', 'dnf'];
 
+// Mirrors nons-library's MediaOne.tsx mobile compact header, which sizes its
+// cover at Tailwind's w-24 (96px) rather than filling the screen width.
+const COVER_WIDTH = 96;
+
 interface Collection {
   id: number;
   name: string;
@@ -261,7 +266,6 @@ export default function MediaDetailScreen() {
   const router = useRouter();
   const theme = useTheme();
   const { user } = useAuth();
-  const { width: windowWidth } = useWindowDimensions();
   const [media, setMedia] = useState<MediaDetail | null>(null);
   const [shelfStatus, setShelfStatus] = useState<ShelfStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -826,11 +830,6 @@ export default function MediaDetailScreen() {
         .filter(Boolean)
     : [];
 
-  // Fills most of the screen width (minus the scroll content's own side
-  // padding) rather than a fixed narrow box, capped so it doesn't sprawl on
-  // large/tablet screens.
-  const coverWidth = Math.min(windowWidth - Spacing.four * 2, 340);
-
   const hasMoreEditions = editions.length < editionsTotal;
   const totalCommPages = Math.max(1, Math.ceil(reviewsPage.total / REVIEWS_PER_PAGE));
 
@@ -847,84 +846,81 @@ export default function MediaDetailScreen() {
           </View>
         ) : (
           <ScrollView contentContainerStyle={styles.scrollContent}>
-            <View style={[styles.coverWrap, { width: coverWidth, aspectRatio: coverRatio }]}>
-              <Image
-                source={coverUrl ? { uri: coverUrl } : undefined}
-                style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}
-                contentFit="cover"
-              />
-              <View style={styles.typeBadge}>
-                <SymbolView name={TYPE_SYMBOL[media.type]} tintColor="#ffffff" size={14} />
+            {/* Mirrors nons-library's MediaOne.tsx compact header: a small
+                cover to the left, title/byline/status stacked to its right,
+                rather than a large cover stacked above everything. */}
+            <View style={styles.headerRow}>
+              <View style={[styles.coverWrap, { width: COVER_WIDTH, aspectRatio: coverRatio }]}>
+                <Image
+                  source={coverUrl ? { uri: coverUrl } : undefined}
+                  style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}
+                  contentFit="cover"
+                />
+                <View style={styles.typeBadge}>
+                  <SymbolView name={TYPE_SYMBOL[media.type]} tintColor="#ffffff" size={11} />
+                </View>
               </View>
-            </View>
 
-            <View style={styles.metaRow}>
-              {media.year ? <Text style={[styles.metaText, { color: theme.textSecondary }]}>{media.year}</Text> : null}
-              {media.type === 'movie' && media.duration_min ? (
-                <Text style={[styles.metaText, { color: theme.textSecondary }]}>{media.duration_min} min</Text>
-              ) : null}
-              {media.type === 'book' && totalPages ? (
-                <Text style={[styles.metaText, { color: theme.textSecondary }]}>{totalPages} pages</Text>
-              ) : null}
-            </View>
+              <View style={styles.headerDetails}>
+                <View style={styles.metaRow}>
+                  {media.year ? <Text style={[styles.metaText, { color: theme.textSecondary }]}>{media.year}</Text> : null}
+                  {media.type === 'movie' && media.duration_min ? (
+                    <Text style={[styles.metaText, { color: theme.textSecondary }]}>{media.duration_min} min</Text>
+                  ) : null}
+                  {media.type === 'book' && totalPages ? (
+                    <Text style={[styles.metaText, { color: theme.textSecondary }]}>{totalPages} pages</Text>
+                  ) : null}
+                </View>
 
-            <ThemedText type="title" style={styles.title}>
-              {displayTitle}
-            </ThemedText>
-            {creatorLine(media) && (
-              <ThemedText themeColor="textSecondary" style={styles.byline}>
-                {media.type === 'book' ? 'Written by ' : 'Directed by '}
-                {media.type === 'book' ? media.author : media.director}
-              </ThemedText>
-            )}
+                <ThemedText type="title" style={styles.title}>
+                  {displayTitle}
+                </ThemedText>
+                {creatorLine(media) && (
+                  <ThemedText themeColor="textSecondary" style={styles.byline}>
+                    {media.type === 'book' ? 'Written by ' : 'Directed by '}
+                    {media.type === 'book' ? media.author : media.director}
+                  </ThemedText>
+                )}
 
-            {/* Status + collections — mirrors nons-library's ShelfStatusBar,
-                with the update-progress icon folded into the same pill
-                (rather than a separate floating button) so it can't drift
-                out of alignment with it. */}
-            <Pressable
-              onPress={() => setSheetOpen(true)}
-              style={[
-                styles.shelfButton,
-                { borderColor: shelfStatus ? STATUS_COLOR[shelfStatus] : theme.backgroundElement },
-              ]}>
-              {!shelfStatus && <SymbolView name={ADD_ICON} tintColor={theme.textSecondary} size={15} />}
-              <Text
-                numberOfLines={1}
-                style={[styles.shelfButtonText, { color: shelfStatus ? STATUS_COLOR[shelfStatus] : theme.textSecondary }]}>
-                {shelfStatus
-                  ? shelfOptionLabel(shelfStatus, media.type === 'book') +
-                    (shelfStatus === 'active' && progressLabel ? ` (${progressLabel})` : '')
-                  : 'Add to shelf'}
-              </Text>
+                {/* Status + collections — mirrors nons-library's ShelfStatusBar,
+                    with the update-progress icon folded into the same pill
+                    (rather than a separate floating button) so it can't drift
+                    out of alignment with it. */}
+                <Pressable
+                  onPress={() => setSheetOpen(true)}
+                  style={[
+                    styles.shelfButton,
+                    { borderColor: shelfStatus ? STATUS_COLOR[shelfStatus] : theme.backgroundElement },
+                  ]}>
+                  {!shelfStatus && <SymbolView name={ADD_ICON} tintColor={theme.textSecondary} size={15} />}
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.shelfButtonText, { color: shelfStatus ? STATUS_COLOR[shelfStatus] : theme.textSecondary }]}>
+                    {shelfStatus
+                      ? shelfOptionLabel(shelfStatus, media.type === 'book') +
+                        (shelfStatus === 'active' && progressLabel ? ` (${progressLabel})` : '')
+                      : 'Add to shelf'}
+                  </Text>
 
-              {/* Nested Pressable — only while actively reading/watching, same
-                  condition as ShelfStatusBar's onEditProgress. RN's touch
-                  responder system routes the tap to this inner one, not the
-                  outer "open status sheet" Pressable, without needing
-                  stopPropagation. */}
-              {shelfStatus === 'active' && (
-                <Pressable onPress={openProgressModal} hitSlop={8} style={styles.progressInlineButton}>
-                  <SymbolView name={PROGRESS_ICON} tintColor={STATUS_COLOR[shelfStatus]} size={19} />
+                  {/* Nested Pressable — only while actively reading/watching, same
+                      condition as ShelfStatusBar's onEditProgress. RN's touch
+                      responder system routes the tap to this inner one, not the
+                      outer "open status sheet" Pressable, without needing
+                      stopPropagation. */}
+                  {shelfStatus === 'active' && (
+                    <Pressable onPress={openProgressModal} hitSlop={8} style={styles.progressInlineButton}>
+                      <SymbolView name={PROGRESS_ICON} tintColor={STATUS_COLOR[shelfStatus]} size={19} />
+                    </Pressable>
+                  )}
+
+                  <SymbolView
+                    name={CHEVRON_DOWN_ICON}
+                    tintColor={shelfStatus ? STATUS_COLOR[shelfStatus] : theme.textSecondary}
+                    size={15}
+                  />
                 </Pressable>
-              )}
-
-              <SymbolView
-                name={CHEVRON_DOWN_ICON}
-                tintColor={shelfStatus ? STATUS_COLOR[shelfStatus] : theme.textSecondary}
-                size={15}
-              />
-            </Pressable>
-
-            {genres.length > 0 && (
-              <View style={styles.genreRow}>
-                {genres.map((genre) => (
-                  <View key={genre} style={[styles.genreChip, { backgroundColor: theme.backgroundElement }]}>
-                    <Text style={[styles.genreChipText, { color: theme.textSecondary }]}>{genre}</Text>
-                  </View>
-                ))}
               </View>
-            )}
+            </View>
 
             {media.description && (
               <View style={styles.section}>
@@ -934,6 +930,32 @@ export default function MediaDetailScreen() {
                 <ThemedText style={styles.description}>{media.description}</ThemedText>
               </View>
             )}
+
+            {/* Mirrors nons-library's MediaOne.tsx section order: Synopsis,
+                then Genre, then Awards. */}
+            {genres.length > 0 && (
+              <View style={styles.section}>
+                <ThemedText type="smallBold" themeColor="textSecondary" style={styles.sectionLabel}>
+                  Genre
+                </ThemedText>
+                <View style={styles.genreRow}>
+                  {genres.map((genre) => (
+                    <View key={genre} style={[styles.genreChip, { backgroundColor: theme.backgroundElement }]}>
+                      <Text style={[styles.genreChipText, { color: theme.textSecondary }]}>{genre}</Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            )}
+
+            {/* Mirrors nons-library's MediaOne.tsx AwardsSection placement:
+                right after Synopsis, before the editions/cast/episodes
+                sections below. */}
+            <AwardsSection subject="media" subjectId={String(media.id)} />
+
+            {/* Cast & crew — mirrors nons-library's MediaOne.tsx Cast/Writers/
+                Translators chip rows. */}
+            <CastCrewSection mediaId={String(media.id)} />
 
             {/* Editions (Goodreads-style carousel), book-only — mirrors
                 nons-library's MediaOne.tsx editions section. Tapping an
@@ -1655,14 +1677,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   scrollContent: {
-    alignItems: 'center',
     paddingHorizontal: Spacing.four,
     paddingBottom: Spacing.six,
   },
-  coverWrap: {
-    borderRadius: Spacing.three,
-    overflow: 'hidden',
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.three,
     marginTop: Spacing.two,
+  },
+  coverWrap: {
+    borderRadius: Spacing.two,
+    overflow: 'hidden',
   },
   cover: {
     width: '100%',
@@ -1670,43 +1696,44 @@ const styles = StyleSheet.create({
   },
   typeBadge: {
     position: 'absolute',
-    top: Spacing.two,
-    right: Spacing.two,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    top: Spacing.one,
+    right: Spacing.one,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     backgroundColor: 'rgba(0,0,0,0.45)',
     alignItems: 'center',
     justifyContent: 'center',
   },
+  headerDetails: {
+    flex: 1,
+  },
   metaRow: {
     flexDirection: 'row',
     gap: Spacing.two,
-    marginTop: Spacing.four,
   },
   metaText: {
     fontSize: 13,
   },
   title: {
-    fontSize: 26,
-    lineHeight: 32,
-    textAlign: 'center',
+    fontSize: 20,
+    lineHeight: 25,
     marginTop: Spacing.one,
     maxWidth: MaxContentWidth,
   },
   byline: {
     fontSize: 14,
-    textAlign: 'center',
     marginTop: Spacing.one,
   },
   shelfButton: {
     flexDirection: 'row',
     alignItems: 'center',
+    alignSelf: 'flex-start',
     gap: Spacing.two,
     borderRadius: Spacing.four,
     borderWidth: 1,
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.two + 2,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
     marginTop: Spacing.three,
     maxWidth: '100%',
   },
@@ -1722,9 +1749,7 @@ const styles = StyleSheet.create({
   genreRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'center',
     gap: Spacing.one,
-    marginTop: Spacing.three,
   },
   genreChip: {
     borderRadius: Spacing.four,
