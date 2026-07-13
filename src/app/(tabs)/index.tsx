@@ -131,6 +131,8 @@ const SORT_DESC_ICON = { ios: 'arrow.down' as const, android: 'arrow_downward' a
 // Matches nons-library's grid/list view toggle (IoGridOutline/IoListOutline).
 const GRID_VIEW_ICON = { ios: 'square.grid.2x2' as const, android: 'grid_view' as const, web: 'grid_view' as const };
 const LIST_VIEW_ICON = { ios: 'list.bullet' as const, android: 'view_list' as const, web: 'view_list' as const };
+// Matches nons-library's IoTimeOutline, used on the "latest event" line in list rows.
+const TIME_ICON = { ios: 'clock' as const, android: 'schedule' as const, web: 'schedule' as const };
 
 // nons-library-server's GET /api/shelf now filters/sorts/paginates server-side
 // (status, type, collection_id, q, rated_only, reviewed_only, sort, dir,
@@ -154,6 +156,19 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
 function shortDate(unixSeconds: number): string {
   const d = new Date(unixSeconds * 1000);
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+// Mirrors nons-library's latestEvent (MediaCard.tsx:26-35) — the most recent
+// dated milestone inferable from the item alone: finished > started > added.
+function latestListEvent(item: ShelfItem, dates?: ReadDatesInfo): { label: string; date: number } | null {
+  const candidates: { label: string; date?: number }[] = [
+    { label: 'Finished', date: dates?.finishedAt },
+    { label: 'Started', date: dates?.startedAt },
+    { label: 'Added', date: item.created_at },
+  ];
+  const dated = candidates.filter((c): c is { label: string; date: number } => !!c.date);
+  if (dated.length === 0) return null;
+  return dated.sort((a, b) => b.date - a.date)[0];
 }
 
 // Bordered pill matching nons-library's mobile shelf/collection chips
@@ -252,17 +267,14 @@ function ListCard({
   const theme = useTheme();
   const rated = (rating?.value ?? 0) > 0;
   const reviewed = !!rating?.review?.trim();
-  // Once finished, the rating sits inline with the started–ended dates
-  // instead of in the separate right-hand indicator column, to avoid
-  // showing it twice.
-  const hasDoneDates = item.status === 'done' && !!dates?.finishedAt;
+  const latest = latestListEvent(item, dates);
   // The edition picked on the detail page overrides the work's own cover/
   // title — mirrors nons-library's MediaCard.tsx using editionCover/Title.
   const coverUrl = item.edition?.cover_url || item.media.cover_url;
   const displayTitle = item.edition?.title || item.media.title;
 
   return (
-    <ThemedView type="backgroundElement" style={styles.listCard}>
+    <ThemedView type="backgroundElement" style={[styles.listCard, { borderColor: theme.backgroundSelected }]}>
       <View style={styles.listCoverWrap}>
         <Image
           source={coverUrl ? { uri: coverUrl } : undefined}
@@ -298,6 +310,18 @@ function ListCard({
           </ThemedText>
         )}
 
+        {/* Latest dated milestone (finished > started > added), mirroring
+            nons-library's list row — always present, unlike the old
+            done-only date range. */}
+        {latest && (
+          <View style={styles.latestRow}>
+            <SymbolView name={TIME_ICON} tintColor={theme.textSecondary} size={12} />
+            <Text style={[styles.latestRowText, { color: theme.textSecondary }]}>
+              {latest.label} · {shortDate(latest.date)}
+            </Text>
+          </View>
+        )}
+
         {/* Real reading/watching progress for active items (page/episode count
             from nons-library's activity + episode endpoints), not a made-up bar. */}
         {item.status === 'active' && progress && (
@@ -313,30 +337,13 @@ function ListCard({
             )}
           </View>
         )}
-
-        {/* Started–ended dates for finished items, with the rating inline. */}
-        {hasDoneDates && (
-          <View style={styles.doneRow}>
-            <ThemedText type="small" themeColor="textSecondary" style={styles.datesText}>
-              {dates!.startedAt
-                ? `${shortDate(dates!.startedAt)} – ${shortDate(dates!.finishedAt)}`
-                : `Finished ${shortDate(dates!.finishedAt)}`}
-            </ThemedText>
-            {rated && (
-              <View style={styles.listRatingBadge}>
-                <SymbolView name={RATING_STAR_ICON} tintColor={NONS_PRIMARY} size={12} />
-                <Text style={[styles.listRatingText, { color: 'rgba(255,255,255,0.85)' }]}>{(rating!.value / 2).toFixed(1)}</Text>
-              </View>
-            )}
-          </View>
-        )}
       </View>
-      {(reviewed || (rated && !hasDoneDates)) && (
+      {(reviewed || rated) && (
         <View style={styles.listCardIndicators}>
-          {rated && !hasDoneDates && (
+          {rated && (
             <View style={styles.listRatingBadge}>
-              <SymbolView name={RATING_STAR_ICON} tintColor={NONS_PRIMARY} size={12} />
-              <Text style={[styles.listRatingText, { color: 'rgba(255,255,255,0.85)' }]}>{(rating!.value / 2).toFixed(1)}</Text>
+              <SymbolView name={RATING_STAR_ICON} tintColor={NONS_PRIMARY} size={13} />
+              <Text style={[styles.listRatingText, { color: theme.text }]}>{(rating!.value / 2).toFixed(1)}</Text>
             </View>
           )}
           {reviewed && <SymbolView name={REVIEWED_ICON} tintColor={theme.textSecondary} size={14} />}
@@ -772,16 +779,16 @@ export default function LibraryScreen() {
           contentContainerStyle={[
             styles.listContent,
             {
-              // List view goes full-bleed (no side inset) so the card/cover
-              // reach the true screen edges; the toolbar keeps its own
-              // horizontal padding below, independent of this.
-              paddingHorizontal: view === 'list' ? 0 : horizontalPadding,
+              // List rows are bordered, rounded cards now (mirroring
+              // nons-library's list row), so they keep the same side inset
+              // as grid view rather than going full-bleed.
+              paddingHorizontal: horizontalPadding,
               paddingBottom: BottomTabInset + Spacing.three,
             },
           ]}
           columnWrapperStyle={view === 'grid' && columns > 1 ? { gap } : undefined}
           ListHeaderComponent={
-            <View style={[styles.toolbar, view === 'list' && { paddingHorizontal: horizontalPadding }]}>
+            <View style={styles.toolbar}>
               <ThemedText type="subtitle" style={styles.header}>
                 Library
               </ThemedText>
@@ -1460,16 +1467,20 @@ const styles = StyleSheet.create({
   },
   listCard: {
     flexDirection: 'row',
-    alignItems: 'stretch',
-    gap: Spacing.three,
-    overflow: 'hidden',
-    height: 156,
+    alignItems: 'flex-start',
+    gap: Spacing.four,
+    borderRadius: Spacing.four,
+    borderWidth: 1,
+    padding: Spacing.three,
     marginBottom: Spacing.three,
   },
   listCoverWrap: {
-    // ~2:3 book/movie-poster ratio against the card's fixed 156 height —
-    // 68 read as too thin/stretched once the card got taller.
-    width: 104,
+    // Matches nons-library's list row cover — h-28 w-[74px] (112x74),
+    // independently rounded from the outer card, not stretched to its height.
+    width: 74,
+    height: 112,
+    borderRadius: Spacing.two,
+    overflow: 'hidden',
     position: 'relative',
   },
   listCover: {
@@ -1505,18 +1516,18 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     gap: 3,
-    paddingVertical: Spacing.two,
-    paddingRight: Spacing.three,
   },
   listCardDescription: {
     lineHeight: 17,
   },
-  doneRow: {
+  latestRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 'auto',
-    paddingTop: Spacing.one,
+    gap: 4,
+    marginTop: 1,
+  },
+  latestRowText: {
+    fontSize: 11,
   },
   listStatusPill: {
     alignSelf: 'flex-start',
@@ -1534,8 +1545,6 @@ const styles = StyleSheet.create({
   listCardIndicators: {
     alignItems: 'flex-end',
     gap: Spacing.one,
-    paddingVertical: Spacing.two,
-    paddingRight: Spacing.three,
   },
   listRatingBadge: {
     flexDirection: 'row',
@@ -1572,8 +1581,5 @@ const styles = StyleSheet.create({
     height: '100%',
     borderRadius: 2,
     backgroundColor: '#3c87f7',
-  },
-  datesText: {
-    marginTop: 4,
   },
 });

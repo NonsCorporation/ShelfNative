@@ -4,7 +4,7 @@ import { Link } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Svg, { Defs, LinearGradient, Polygon, Stop } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Line, Polygon, Polyline, Stop } from 'react-native-svg';
 
 import { ActivityCard } from '@/components/activity-card';
 import { ThemedText } from '@/components/themed-text';
@@ -29,6 +29,27 @@ const LIBRARY_ICON = { ios: 'books.vertical' as const, android: 'menu_book' as c
 const TROPHY_ICON = { ios: 'trophy' as const, android: 'emoji_events' as const, web: 'emoji_events' as const };
 const RIBBON_ICON = { ios: 'rosette' as const, android: 'military_tech' as const, web: 'military_tech' as const };
 const STAR_ICON = { ios: 'star.fill' as const, android: 'star_rate' as const, web: 'star_rate' as const };
+const CHEVRON_ICON = { ios: 'chevron.right' as const, android: 'chevron_right' as const, web: 'chevron_right' as const };
+
+const STATS_CHART_SIZE = 52;
+const STATS_CHART_PAD = 6;
+const STATS_CHART_INNER = STATS_CHART_SIZE - STATS_CHART_PAD * 2;
+
+// Relative (0-1) heights with a couple of peaks and dips — reads as "activity
+// over time" rather than a single monotonic curve.
+const STATS_CURVE_HEIGHTS = [0.25, 0.45, 0.3, 0.7, 0.9, 0.55, 0.4, 0.65, 0.35, 0.8, 0.5];
+
+const statsCurveXY = STATS_CURVE_HEIGHTS.map((h, i) => {
+  const t = i / (STATS_CURVE_HEIGHTS.length - 1);
+  return {
+    x: STATS_CHART_PAD + t * STATS_CHART_INNER,
+    y: STATS_CHART_PAD + (1 - h) * STATS_CHART_INNER,
+  };
+});
+const STATS_CURVE_POINTS = statsCurveXY.map(({ x, y }) => `${x},${y}`).join(' ');
+
+// Barely-visible grid squares behind the curve.
+const STATS_GRID_LINES = [0.33, 0.67];
 
 const SHELF_PREVIEW_SIZE = 10;
 const FEED_PAGE_SIZE = 10;
@@ -321,6 +342,89 @@ export function ProfileContent({ usernameOverride }: { usernameOverride?: string
         </View>
       </ThemedView>
 
+      {/* Stats teaser — no dedicated stats screen yet, so this is a static
+          preview rather than a link. */}
+      <View style={[styles.statsTeaser, { backgroundColor: theme.backgroundSelected }]}>
+        <View style={[styles.statsChartWrap, { backgroundColor: theme.background }]}>
+          <Svg width={STATS_CHART_SIZE} height={STATS_CHART_SIZE} viewBox={`0 0 ${STATS_CHART_SIZE} ${STATS_CHART_SIZE}`}>
+            {/* barely-visible grid squares */}
+            {STATS_GRID_LINES.map((t) => (
+              <Line
+                key={`v-${t}`}
+                x1={STATS_CHART_PAD + t * STATS_CHART_INNER}
+                y1={STATS_CHART_PAD}
+                x2={STATS_CHART_PAD + t * STATS_CHART_INNER}
+                y2={STATS_CHART_SIZE - STATS_CHART_PAD}
+                stroke="#ffffff"
+                strokeWidth={0.5}
+                opacity={0.12}
+              />
+            ))}
+            {STATS_GRID_LINES.map((t) => (
+              <Line
+                key={`h-${t}`}
+                x1={STATS_CHART_PAD}
+                y1={STATS_CHART_PAD + t * STATS_CHART_INNER}
+                x2={STATS_CHART_SIZE - STATS_CHART_PAD}
+                y2={STATS_CHART_PAD + t * STATS_CHART_INNER}
+                stroke="#ffffff"
+                strokeWidth={0.5}
+                opacity={0.12}
+              />
+            ))}
+
+            {/* faint axis */}
+            <Line
+              x1={STATS_CHART_PAD}
+              y1={STATS_CHART_PAD}
+              x2={STATS_CHART_PAD}
+              y2={STATS_CHART_SIZE - STATS_CHART_PAD}
+              stroke="#ffffff"
+              strokeWidth={0.5}
+              opacity={0.3}
+              strokeLinecap="round"
+            />
+            <Line
+              x1={STATS_CHART_PAD}
+              y1={STATS_CHART_SIZE - STATS_CHART_PAD}
+              x2={STATS_CHART_SIZE - STATS_CHART_PAD}
+              y2={STATS_CHART_SIZE - STATS_CHART_PAD}
+              stroke="#ffffff"
+              strokeWidth={0.5}
+              opacity={0.3}
+              strokeLinecap="round"
+            />
+
+            {/* tick marks at each data point */}
+            {statsCurveXY.map(({ x }, i) => (
+              <Line
+                key={i}
+                x1={x}
+                y1={STATS_CHART_SIZE - STATS_CHART_PAD}
+                x2={x}
+                y2={STATS_CHART_SIZE - STATS_CHART_PAD + 3}
+                stroke="#ffffff"
+                strokeWidth={0.75}
+                opacity={0.35}
+              />
+            ))}
+
+            <Polyline
+              points={STATS_CURVE_POINTS}
+              fill="none"
+              stroke={NONS_PRIMARY}
+              strokeWidth={2.25}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </Svg>
+        </View>
+        <ThemedText type="smallBold" style={styles.statsTeaserText}>
+          View your library statistics
+        </ThemedText>
+        <SymbolView name={CHEVRON_ICON} tintColor={theme.textSecondary} size={14} />
+      </View>
+
       {/* Library preview */}
       <View style={styles.section}>
         <View style={styles.sectionHeaderRow}>
@@ -577,6 +681,23 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     fontSize: 10,
     letterSpacing: 0.4,
+  },
+  statsTeaser: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    borderRadius: Spacing.three,
+    padding: Spacing.three,
+  },
+  statsChartWrap: {
+    width: STATS_CHART_SIZE,
+    height: STATS_CHART_SIZE,
+    borderRadius: Spacing.two,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statsTeaserText: {
+    flex: 1,
   },
   section: {
     gap: Spacing.two,

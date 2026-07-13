@@ -64,7 +64,7 @@ export default function UserScreen() {
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.fullSafeArea} edges={['top', 'bottom']}>
         <View style={styles.topBar}>
-          <ThemedText type="subtitle">Mine</ThemedText>
+          <View />
           <Pressable onPress={() => setSettingsOpen(true)} hitSlop={10} style={styles.settingsButton}>
             <SymbolView name={SETTINGS_ICON} tintColor={theme.textSecondary} size={20} />
           </Pressable>
