@@ -33,6 +33,8 @@ function RootNavigator() {
           options={{ presentation: 'modal', animation: 'slide_from_right', animationDuration: 100 }}
         />
         <Stack.Screen name="list/[id]" />
+        <Stack.Screen name="u/[id]" />
+        <Stack.Screen name="u/[id]/library" />
       </Stack.Protected>
       <Stack.Protected guard={!isAuthenticated}>
         <Stack.Screen name="login" />

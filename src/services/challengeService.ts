@@ -52,6 +52,16 @@ async function listChallenges(): Promise<Challenge[]> {
   return (data.challenges ?? []) as Challenge[];
 }
 
+/** The challenges a user has joined, with progress computed for that user —
+ *  powers the profile page's Challenges section. Port of nons-library's
+ *  challengeService.listUserChallenges. */
+async function listUserChallenges(userId: number): Promise<Challenge[]> {
+  const res = await libraryFetch(`/api/users/${userId}/challenges`);
+  if (!res.ok) return [];
+  const data = await res.json();
+  return (data.challenges ?? []) as Challenge[];
+}
+
 async function joinChallenge(id: number): Promise<Challenge> {
   const res = await libraryFetch(`/api/challenges/${id}/join`, { method: 'POST' });
   if (!res.ok) throw new Error('Failed to join challenge');
@@ -65,9 +75,18 @@ async function leaveChallenge(id: number): Promise<void> {
 
 export const challengeService = {
   listChallenges,
+  listUserChallenges,
   joinChallenge,
   leaveChallenge,
 };
+
+/** "2026 Reading Challenge" for the official yearly goal, else the challenge's
+ *  own title. Port of nons-library's lib/challenge.ts challengeTitle. */
+export function challengeTitle(challenge: Challenge): string {
+  return challenge.official && challenge.period === 'yearly'
+    ? `${challengeYear(challenge)} Reading Challenge`
+    : challenge.title;
+}
 
 /** "60" for a fixed target, or "everything matching" for a null target_count.
  *  Port of nons-library's lib/challenge.ts goalLabel. */

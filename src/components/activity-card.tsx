@@ -8,7 +8,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { ACTIVITY_VERB, ActivityEvent, progressBadgeText, relativeTime, STAR_ICON, starStates } from '@/lib/activity';
+import { ACTIVITY_VERB, ActivityEvent, progressBadgeText, relativeTime } from '@/lib/activity';
 import { NONS_PRIMARY, shelfOptionLabel, ShelfStatus, STATUS_COLOR, TYPE_SYMBOL } from '@/lib/media';
 
 const CHEVRON_DOWN_ICON = { ios: 'chevron.down' as const, android: 'expand_more' as const, web: 'expand_more' as const };
@@ -25,12 +25,42 @@ export interface FriendInfo {
   avatar: string;
 }
 
+// How full star `i` (0-indexed) should read for a 0-10 rating value, at
+// half-star steps — mirrors media/[id].tsx's starFraction().
+function starFraction(value: number, i: number): number {
+  const starValue = (i + 1) * 2;
+  if (value >= starValue) return 1;
+  if (value === starValue - 1) return 0.5;
+  return 0;
+}
+
+// A single star rendered as a plain "★" character with a color-clipped
+// overlay, rather than swapping between separate filled/half/outline glyphs
+// from expo-symbols. On Android, expo-symbols only exposes a font *weight*
+// axis for Material Symbols (no fill toggle), so "filled" vs "outline" star
+// codepoints can render visually identical there regardless of tintColor —
+// this sidesteps that entirely by using ordinary Text color, which always
+// applies reliably on every platform. Port of media/[id].tsx's StarCell
+// (kept as its own copy since that one isn't exported).
+function StarCell({ fraction, size, theme }: { fraction: number; size: number; theme: ReturnType<typeof useTheme> }) {
+  return (
+    <View style={{ width: size, height: size }}>
+      <Text style={[styles.starGlyph, { width: size, fontSize: size, lineHeight: size, color: theme.textSecondary }]}>★</Text>
+      {fraction > 0 && (
+        <View style={{ position: 'absolute', top: 0, left: 0, bottom: 0, width: size * fraction, overflow: 'hidden' }}>
+          <Text style={[styles.starGlyph, { width: size, fontSize: size, lineHeight: size, color: NONS_PRIMARY }]}>★</Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
 function StarRow({ value }: { value: number }) {
   const theme = useTheme();
   return (
     <View style={styles.starRow}>
-      {starStates(value).map((state, i) => (
-        <SymbolView key={i} name={STAR_ICON[state]} tintColor={state === 'empty' ? theme.textSecondary : NONS_PRIMARY} size={14} />
+      {[0, 1, 2, 3, 4].map((i) => (
+        <StarCell key={i} fraction={starFraction(value, i)} size={14} theme={theme} />
       ))}
     </View>
   );
@@ -215,6 +245,10 @@ const styles = StyleSheet.create({
   starRow: {
     flexDirection: 'row',
     gap: 1,
+  },
+  starGlyph: {
+    textAlign: 'center',
+    includeFontPadding: false,
   },
   progressBadge: {
     borderRadius: Spacing.four,

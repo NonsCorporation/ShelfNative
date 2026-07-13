@@ -1,5 +1,3 @@
-import type { SymbolViewProps } from 'expo-symbols';
-
 import type { MediaType } from '@/lib/media';
 
 // Matches nons-library-server's activity_service.Event JSON shape exactly
@@ -63,26 +61,3 @@ export function relativeTime(unixSeconds: number): string {
   return new Date(unixSeconds * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-// Five-star display at half-star steps from a 0-10 rating value — mirrors
-// nons-library's ActivityCard.tsx Stars component (":32-49") exactly:
-// starValue = (i+1)*2; full if value >= starValue; half if value === starValue-1.
-export type StarState = 'full' | 'half' | 'empty';
-
-export function starStates(value: number): StarState[] {
-  return [0, 1, 2, 3, 4].map((i) => {
-    const starValue = (i + 1) * 2;
-    if (value >= starValue) return 'full';
-    if (value === starValue - 1) return 'half';
-    return 'empty';
-  });
-}
-
-// expo-symbols has no fill/weight toggle on Android (confirmed: "star" is the
-// outline glyph there too), so full/half/empty are three distinct codepoints,
-// not one glyph with a parameter — same "star_rate" family used for the
-// rating badges elsewhere in the app.
-export const STAR_ICON: Record<StarState, SymbolViewProps['name']> = {
-  full: { ios: 'star.fill', android: 'star_rate', web: 'star_rate' },
-  half: { ios: 'star.leadinghalf.filled', android: 'star_rate_half', web: 'star_rate_half' },
-  empty: { ios: 'star', android: 'star', web: 'star' },
-};

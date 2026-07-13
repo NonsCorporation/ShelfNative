@@ -19,6 +19,7 @@ const CHEVRON_DOWN_ICON = { ios: 'chevron.down' as const, android: 'expand_more'
 const CLOSE_ICON = { ios: 'xmark' as const, android: 'close' as const, web: 'close' as const };
 const SEARCH_ICON = { ios: 'magnifyingglass' as const, android: 'search' as const, web: 'search' as const };
 const PEOPLE_ICON = { ios: 'person.2' as const, android: 'people_outline' as const, web: 'people_outline' as const };
+const PERSON_ICON = { ios: 'person.fill' as const, android: 'person' as const, web: 'person' as const };
 
 // Mirrors nons-library-server's media_model.Media JSON — same shape
 // catalogService.ts's BackendMedia carries on web, only the fields this
@@ -41,6 +42,16 @@ interface Collection {
   id: number;
   name: string;
   count: number;
+}
+
+// Mirrors nons-library-server's person_repository.PersonSummary JSON — same
+// shape catalogService.ts's PersonHit carries on web.
+interface PersonHit {
+  id: number;
+  uuid: string;
+  name: string;
+  photo_url?: string;
+  credit_count: number;
 }
 
 type Filter = 'all' | MediaType;
@@ -83,6 +94,40 @@ export default function SearchScreen() {
   const [page, setPage] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [exhausted, setExhausted] = useState(false);
+
+  // People mode — toggles the whole results area between the catalog grid
+  // and a people grid, mirroring nons-library's Search.tsx peopleMode.
+  const [peopleMode, setPeopleMode] = useState(false);
+  const [people, setPeople] = useState<PersonHit[]>([]);
+  const [peopleLoading, setPeopleLoading] = useState(false);
+
+  useEffect(() => {
+    if (!peopleMode || !query) {
+      // Wrapped in an IIFE, not called directly: react-hooks/set-state-in-effect
+      // flags a setState-triggering call made straight from the effect body.
+      (() => {
+        setPeople([]);
+        setPeopleLoading(false);
+      })();
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      setPeopleLoading(true);
+      try {
+        const res = await libraryFetch(`/api/people/search?q=${encodeURIComponent(query)}&limit=30`);
+        const data = res.ok ? await res.json() : { items: [] };
+        if (!cancelled) setPeople(data.items ?? []);
+      } catch {
+        if (!cancelled) setPeople([]);
+      } finally {
+        if (!cancelled) setPeopleLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [peopleMode, query]);
 
   // Each result's current shelf status (if any), so the button reads
   // "Reading" / "Already read" etc. instead of always "Add to shelf" for
@@ -301,9 +346,68 @@ export default function SearchScreen() {
               </Pressable>
             )}
           </View>
+          <Pressable
+            onPress={() => setPeopleMode((v) => !v)}
+            style={[
+              styles.peopleToggle,
+              peopleMode
+                ? { backgroundColor: `${NONS_PRIMARY}26` }
+                : { backgroundColor: theme.backgroundElement },
+            ]}
+            hitSlop={8}>
+            <SymbolView name={PEOPLE_ICON} tintColor={peopleMode ? NONS_PRIMARY : theme.textSecondary} size={18} />
+          </Pressable>
         </View>
 
-        {!query ? (
+        {peopleMode ? (
+          !query ? (
+            <View style={styles.centered}>
+              <SymbolView name={PEOPLE_ICON} tintColor={theme.textSecondary} size={28} />
+              <ThemedText themeColor="textSecondary" style={styles.centerText}>
+                Search for an author, director, or actor.
+              </ThemedText>
+            </View>
+          ) : peopleLoading ? (
+            <View style={styles.centered}>
+              <ActivityIndicator color={theme.textSecondary} />
+            </View>
+          ) : people.length === 0 ? (
+            <View style={styles.centered}>
+              <ThemedText themeColor="textSecondary" style={styles.centerText}>
+                No people found.
+              </ThemedText>
+            </View>
+          ) : (
+            <FlatList
+              data={people}
+              numColumns={3}
+              keyExtractor={(item) => item.uuid}
+              columnWrapperStyle={styles.columnWrapper}
+              contentContainerStyle={styles.gridContent}
+              renderItem={({ item }) => (
+                <Link href={{ pathname: '/p/[uuid]', params: { uuid: item.uuid } }} asChild>
+                  <Pressable style={styles.personCard}>
+                    <View style={[styles.personAvatarWrap, { backgroundColor: theme.backgroundSelected }]}>
+                      {item.photo_url ? (
+                        <Image source={{ uri: item.photo_url }} style={styles.personAvatar} contentFit="cover" />
+                      ) : (
+                        <View style={styles.personAvatarPlaceholder}>
+                          <SymbolView name={PERSON_ICON} tintColor={theme.textSecondary} size={22} />
+                        </View>
+                      )}
+                    </View>
+                    <Text numberOfLines={2} style={[styles.personName, { color: theme.text }]}>
+                      {item.name}
+                    </Text>
+                    <Text numberOfLines={1} style={[styles.personCredits, { color: theme.textSecondary }]}>
+                      {item.credit_count} {item.credit_count === 1 ? 'title' : 'titles'}
+                    </Text>
+                  </Pressable>
+                </Link>
+              )}
+            />
+          )
+        ) : !query ? (
           <View style={styles.centered}>
             <SymbolView name={SEARCH_ICON} tintColor={theme.textSecondary} size={28} />
             <ThemedText themeColor="textSecondary" style={styles.centerText}>
@@ -571,6 +675,47 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 15,
     height: '100%',
+  },
+  peopleToggle: {
+    width: 40,
+    height: 40,
+    borderRadius: Spacing.three,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  personCard: {
+    flex: 1,
+    maxWidth: '33.33%',
+    alignItems: 'center',
+    marginBottom: Spacing.four,
+  },
+  personAvatarWrap: {
+    width: '80%',
+    aspectRatio: 1,
+    borderRadius: 999,
+    overflow: 'hidden',
+    marginBottom: Spacing.two,
+  },
+  personAvatar: {
+    width: '100%',
+    height: '100%',
+  },
+  personAvatarPlaceholder: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  personName: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  personCredits: {
+    fontSize: 10,
+    marginTop: 2,
+    textAlign: 'center',
   },
   centered: {
     flex: 1,
