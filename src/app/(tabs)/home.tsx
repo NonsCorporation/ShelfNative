@@ -6,6 +6,7 @@ import {
   FlatList,
   Modal,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Switch,
@@ -18,6 +19,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ActivityCard, type FriendInfo } from '@/components/activity-card';
 import { ExpandableSearch } from '@/components/expandable-search';
 import { ShelfLogo } from '@/components/shelf-logo';
+import { Tappable } from '@/components/tappable';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing, MaxContentWidth } from '@/constants/theme';
@@ -88,6 +90,7 @@ export default function HomeScreen() {
   const [items, setItems] = useState<ActivityEvent[] | null>(null);
   const [total, setTotal] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The viewer's own shelf status per media_id — drives each card's "your
   // shelf" quick-glance button (mirrors nons-library's myItem/myStatus prop).
@@ -203,6 +206,15 @@ export default function HomeScreen() {
     };
   }, [shelfItems]);
 
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await load();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [load]);
+
   const loadMore = useCallback(async () => {
     if (loadingMore || !items || items.length >= total || userIds.length === 0) return;
     setLoadingMore(true);
@@ -255,6 +267,7 @@ export default function HomeScreen() {
           keyExtractor={(item, index) => `${item.user_id}-${item.post_id}-${item.at}-${index}`}
           style={styles.list}
           contentContainerStyle={styles.listContent}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.text} />}
           ListHeaderComponent={
             <View style={styles.header}>
               <View style={styles.topRow}>
@@ -338,7 +351,7 @@ export default function HomeScreen() {
                         <Link
                           href={{ pathname: '/media/[id]', params: { id: String(trending[0].id) } }}
                           asChild>
-                          <Pressable style={styles.trendingFeatured}>
+                          <Tappable scaleTo={0.96} style={styles.trendingFeatured}>
                             <View style={[styles.trendingFeaturedCoverWrap, { backgroundColor: theme.backgroundSelected }]}>
                               <Image
                                 source={trending[0].cover_url ? { uri: trending[0].cover_url } : undefined}
@@ -349,7 +362,7 @@ export default function HomeScreen() {
                             <ThemedText type="small" numberOfLines={1} style={styles.trendingTitle}>
                               {trending[0].title}
                             </ThemedText>
-                          </Pressable>
+                          </Tappable>
                         </Link>
                         <View style={styles.trendingGrid}>
                           {trending.slice(1, 5).map((it) => (
@@ -357,7 +370,7 @@ export default function HomeScreen() {
                               key={it.id}
                               href={{ pathname: '/media/[id]', params: { id: String(it.id) } }}
                               asChild>
-                              <Pressable style={styles.trendingGridItem}>
+                              <Tappable scaleTo={0.96} style={styles.trendingGridItem}>
                                 <View style={[styles.trendingGridCoverWrap, { backgroundColor: theme.backgroundSelected }]}>
                                   <Image
                                     source={it.cover_url ? { uri: it.cover_url } : undefined}
@@ -368,7 +381,7 @@ export default function HomeScreen() {
                                 <ThemedText type="small" numberOfLines={1} style={styles.trendingGridTitle}>
                                   {it.title}
                                 </ThemedText>
-                              </Pressable>
+                              </Tappable>
                             </Link>
                           ))}
                         </View>
@@ -474,7 +487,7 @@ function InProgressRow({ item, pct }: { item: ShelfItem; pct: number }) {
   const title = item.edition?.title || item.media.title;
   return (
     <Link href={{ pathname: '/media/[id]', params: { id: String(item.media_id) } }} asChild>
-      <Pressable style={styles.inProgressRow}>
+      <Tappable scaleTo={0.98} style={styles.inProgressRow}>
         <View style={[styles.inProgressCoverWrap, { backgroundColor: theme.backgroundSelected }]}>
           <Image source={coverUrl ? { uri: coverUrl } : undefined} style={styles.inProgressCover} contentFit="cover" />
         </View>
@@ -496,7 +509,7 @@ function InProgressRow({ item, pct }: { item: ShelfItem; pct: number }) {
             </View>
           )}
         </View>
-      </Pressable>
+      </Tappable>
     </Link>
   );
 }

@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { Tappable } from '@/components/tappable';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
@@ -568,14 +569,14 @@ function HeroCarousel({
       {/* Cover to the left, info + shelf status to the right — same layout
           as nons-library's hero carousel, rather than a stacked column. */}
       <View style={styles.heroRow}>
-        <Pressable onPress={() => onPress(item.id)}>
+        <Tappable onPress={() => onPress(item.id)} scaleTo={0.96}>
           <View style={[styles.heroCoverWrap, { backgroundColor: theme.backgroundSelected }]}>
             {item.cover_url && <Image source={{ uri: item.cover_url }} style={styles.heroCover} contentFit="cover" />}
             <View style={styles.heroBadge}>
               <SymbolView name={TYPE_SYMBOL[item.type]} tintColor="#ffffff" size={12} />
             </View>
           </View>
-        </Pressable>
+        </Tappable>
 
         <View style={styles.heroBody}>
           <Pressable onPress={() => onPress(item.id)}>
@@ -599,7 +600,7 @@ function HeroCarousel({
             )}
           </Pressable>
 
-          <Pressable
+          <Tappable
             onPress={() => onOpenSheet(item)}
             style={[styles.heroStatusButton, { borderColor: status ? STATUS_COLOR[status] : theme.backgroundSelected }]}>
             {!status && <SymbolView name={ADD_ICON} tintColor={theme.textSecondary} size={13} />}
@@ -607,7 +608,7 @@ function HeroCarousel({
               {status ? shelfOptionLabel(status, item.type === 'book') : 'Add to shelf'}
             </Text>
             <SymbolView name={CHEVRON_DOWN_ICON} tintColor={status ? STATUS_COLOR[status] : theme.textSecondary} size={12} />
-          </Pressable>
+          </Tappable>
         </View>
       </View>
 
@@ -666,28 +667,29 @@ function Row({
         {items.map((it) => {
           const inLibrary = shelfMap.has(it.id);
           return (
-            <Pressable key={it.id} onPress={() => onPress(it.id)} style={styles.mediaCard}>
+            <Tappable key={it.id} onPress={() => onPress(it.id)} style={styles.mediaCard} scaleTo={0.96}>
               <View style={[styles.mediaCoverWrap, { backgroundColor: theme.backgroundSelected }]}>
                 {it.cover_url && <Image source={{ uri: it.cover_url }} style={styles.mediaCover} contentFit="cover" />}
                 <View style={styles.typeBadge}>
                   <SymbolView name={TYPE_SYMBOL[it.type]} tintColor="#ffffff" size={11} />
                 </View>
-                <Pressable
+                <Tappable
                   onPress={(e) => {
                     e.stopPropagation();
                     if (!inLibrary) onQuickAdd(it);
                   }}
+                  scaleTo={0.85}
                   style={[
                     styles.quickAddButton,
                     { backgroundColor: inLibrary ? STATUS_COLOR[shelfMap.get(it.id)!] : 'rgba(0,0,0,0.55)' },
                   ]}>
                   <SymbolView name={inLibrary ? CHECK_ICON : ADD_ICON} tintColor="#ffffff" size={12} />
-                </Pressable>
+                </Tappable>
               </View>
               <Text numberOfLines={2} style={[styles.mediaTitle, { color: theme.text }]}>
                 {it.title}
               </Text>
-            </Pressable>
+            </Tappable>
           );
         })}
       </ScrollView>
@@ -720,9 +722,10 @@ function TrendingList({
         {items.slice(0, 10).map((it, i) => {
           const status = shelfMap.get(it.id) ?? null;
           return (
-            <Pressable
+            <Tappable
               key={it.id}
               onPress={() => onPress(it.id)}
+              scaleTo={0.98}
               style={[
                 styles.trendingRow,
                 i < Math.min(items.length, 10) - 1 && { borderBottomWidth: 1, borderBottomColor: theme.backgroundSelected },
@@ -738,11 +741,12 @@ function TrendingList({
                   {creatorLine(it)}
                 </ThemedText>
               </View>
-              <Pressable
+              <Tappable
                 onPress={(e) => {
                   e.stopPropagation();
                   onOpenSheet(it);
                 }}
+                scaleTo={0.88}
                 style={[styles.trendingStatusPill, { borderColor: status ? STATUS_COLOR[status] : theme.backgroundSelected }]}>
                 {!status && <SymbolView name={ADD_ICON} tintColor={theme.textSecondary} size={11} />}
                 <Text
@@ -750,8 +754,8 @@ function TrendingList({
                   style={[styles.trendingStatusText, { color: status ? STATUS_COLOR[status] : theme.textSecondary }]}>
                   {status ? shelfOptionLabel(status, it.type === 'book') : 'Add'}
                 </Text>
-              </Pressable>
-            </Pressable>
+              </Tappable>
+            </Tappable>
           );
         })}
       </View>
@@ -814,7 +818,7 @@ function CuratedListsRail({ lists }: { lists: CuratedListEntry[] }) {
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.railContent}>
         {lists.map((l) => (
           <Link key={l.id} href={{ pathname: '/list/[id]', params: { id: l.uuid } }} asChild>
-            <Pressable style={{ ...styles.listTile, backgroundColor: theme.backgroundElement }}>
+            <Tappable scaleTo={0.96} style={{ ...styles.listTile, backgroundColor: theme.backgroundElement }}>
               <View style={styles.tileCoversRow}>
                 {(l.cover_urls ?? []).slice(0, 3).map((c, i, arr) => (
                   <View
@@ -830,7 +834,7 @@ function CuratedListsRail({ lists }: { lists: CuratedListEntry[] }) {
               <ThemedText type="small" themeColor="textSecondary">
                 {l.count} item{l.count !== 1 ? 's' : ''}
               </ThemedText>
-            </Pressable>
+            </Tappable>
           </Link>
         ))}
       </ScrollView>
@@ -935,25 +939,26 @@ function GenreExplorer({
             {active.items.slice(0, 12).map((it) => {
               const inLibrary = shelfMap.has(it.id);
               return (
-                <Pressable key={it.id} onPress={() => onPress(it.id)} style={styles.genreGridItem}>
+                <Tappable key={it.id} onPress={() => onPress(it.id)} style={styles.genreGridItem} scaleTo={0.96}>
                   <View style={[styles.mediaCoverWrap, { backgroundColor: theme.backgroundSelected }]}>
                     {it.cover_url && <Image source={{ uri: it.cover_url }} style={styles.mediaCover} contentFit="cover" />}
-                    <Pressable
+                    <Tappable
                       onPress={(e) => {
                         e.stopPropagation();
                         if (!inLibrary) onQuickAdd(it);
                       }}
+                      scaleTo={0.85}
                       style={[
                         styles.quickAddButton,
                         { backgroundColor: inLibrary ? STATUS_COLOR[shelfMap.get(it.id)!] : 'rgba(0,0,0,0.55)' },
                       ]}>
                       <SymbolView name={inLibrary ? CHECK_ICON : ADD_ICON} tintColor="#ffffff" size={12} />
-                    </Pressable>
+                    </Tappable>
                   </View>
                   <Text numberOfLines={2} style={[styles.mediaTitle, { color: theme.text }]}>
                     {it.title}
                   </Text>
-                </Pressable>
+                </Tappable>
               );
             })}
           </View>
@@ -972,9 +977,10 @@ function GenreExplorer({
           {genres.slice(0, 8).map((g) => {
             const covers = g.items.filter((i) => i.cover_url).slice(0, 3);
             return (
-              <Pressable
+              <Tappable
                 key={g.genre}
                 onPress={() => setSelected(g.genre)}
+                scaleTo={0.96}
                 style={[styles.genreTile, { backgroundColor: theme.backgroundElement }]}>
                 <View style={styles.tileCoversRow}>
                   {covers.map((c, i, arr) => (
@@ -991,7 +997,7 @@ function GenreExplorer({
                 <ThemedText type="small" themeColor="textSecondary">
                   {g.items.length} works
                 </ThemedText>
-              </Pressable>
+              </Tappable>
             );
           })}
         </View>

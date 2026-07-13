@@ -4,6 +4,7 @@ import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { Tappable } from '@/components/tappable';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
@@ -142,7 +143,7 @@ export function ActivityCard({
       {media && (
         <View style={styles.body}>
           <Link href={{ pathname: '/media/[id]', params: { id: String(media.id) } }} asChild>
-            <Pressable style={styles.coverWrap}>
+            <Tappable scaleTo={0.94} style={styles.coverWrap}>
               <Image
                 source={media.cover_url ? { uri: media.cover_url } : undefined}
                 style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}
@@ -151,7 +152,7 @@ export function ActivityCard({
               <View style={styles.typeBadge}>
                 <SymbolView name={TYPE_SYMBOL[media.type]} tintColor="#ffffff" size={12} />
               </View>
-            </Pressable>
+            </Tappable>
           </Link>
 
           <View style={styles.details}>
@@ -175,7 +176,7 @@ export function ActivityCard({
             {/* "Your shelf" quick-glance — taps through to the real status
                 editor on the media page rather than an inline popover here. */}
             <Link href={{ pathname: '/media/[id]', params: { id: String(media.id) } }} asChild>
-              <Pressable style={{ ...styles.shelfButton, borderColor: theme.backgroundSelected }}>
+              <Tappable scaleTo={0.92} style={{ ...styles.shelfButton, borderColor: theme.backgroundSelected }}>
                 <SymbolView
                   name={myStatus ? CHEVRON_DOWN_ICON : ADD_ICON}
                   tintColor={theme.textSecondary}
@@ -185,7 +186,7 @@ export function ActivityCard({
                   {myStatus ? shelfOptionLabel(myStatus, media.type === 'book') : 'Add to shelf'}
                 </Text>
                 {myStatus && <View style={[styles.shelfDot, { borderColor: STATUS_COLOR[myStatus] }]} />}
-              </Pressable>
+              </Tappable>
             </Link>
 
             {media.description && (
@@ -199,10 +200,10 @@ export function ActivityCard({
 
       {/* Footer: like · comment — visual only for now, see comment above. */}
       <View style={[styles.footer, { borderTopColor: theme.backgroundSelected }]}>
-        <Pressable onPress={() => setLiked((v) => !v)} style={styles.footerButton}>
+        <Tappable onPress={() => setLiked((v) => !v)} scaleTo={0.9} style={styles.footerButton}>
           <SymbolView name={liked ? HEART_FILLED_ICON : HEART_OUTLINE_ICON} tintColor={liked ? NONS_PRIMARY : theme.textSecondary} size={16} />
           <Text style={[styles.footerButtonText, { color: liked ? NONS_PRIMARY : theme.textSecondary }]}>Like</Text>
-        </Pressable>
+        </Tappable>
         <Pressable style={styles.footerButton}>
           <SymbolView name={COMMENT_ICON} tintColor={theme.textSecondary} size={16} />
           <Text style={[styles.footerButtonText, { color: theme.textSecondary }]}>Comment</Text>

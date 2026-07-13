@@ -1,8 +1,9 @@
 import { Image } from 'expo-image';
 import { Link } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
+import { Tappable } from '@/components/tappable';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -15,7 +16,8 @@ import { CreditPerson, getMediaCredits, MediaCredits } from '@/lib/credits';
 function PersonChip({ person, sub, theme }: { person: CreditPerson; sub?: string; theme: ReturnType<typeof useTheme> }) {
   return (
     <Link href={{ pathname: '/p/[uuid]', params: { uuid: person.uuid } }} asChild>
-      <Pressable
+      <Tappable
+        scaleTo={0.94}
         style={StyleSheet.flatten([
           styles.chip,
           { borderColor: theme.backgroundSelected, backgroundColor: theme.backgroundElement },
@@ -31,7 +33,7 @@ function PersonChip({ person, sub, theme }: { person: CreditPerson; sub?: string
           {person.name}
           {sub ? <Text style={{ color: theme.textSecondary }}> · {sub}</Text> : null}
         </Text>
-      </Pressable>
+      </Tappable>
     </Link>
   );
 }

@@ -7,6 +7,7 @@ import { Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import AwardsSection from '@/components/awards-section';
+import { Tappable } from '@/components/tappable';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -164,7 +165,7 @@ export default function PersonScreen() {
                       key={`${role}-${c.media.uuid}`}
                       href={{ pathname: '/media/[id]', params: { id: c.media.uuid } }}
                       asChild>
-                      <Pressable style={styles.creditCard}>
+                      <Tappable scaleTo={0.96} style={styles.creditCard}>
                         <View style={[styles.creditCoverWrap, { backgroundColor: theme.backgroundSelected }]}>
                           {c.media.cover_url ? (
                             <Image source={{ uri: c.media.cover_url }} style={styles.creditCover} contentFit="cover" />
@@ -182,7 +183,7 @@ export default function PersonScreen() {
                         <Text numberOfLines={1} style={[styles.creditMeta, { color: theme.textSecondary }]}>
                           {c.character || (c.media.year ? String(c.media.year) : '')}
                         </Text>
-                      </Pressable>
+                      </Tappable>
                     </Link>
                   ))}
                 </View>

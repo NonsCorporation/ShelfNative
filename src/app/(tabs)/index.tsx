@@ -18,6 +18,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { Tappable } from '@/components/tappable';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
@@ -1041,18 +1042,18 @@ export default function LibraryScreen() {
           renderItem={({ item }) =>
             view === 'list' ? (
               <Link href={{ pathname: '/media/[id]', params: { id: String(item.media_id) } }} asChild>
-                <Pressable>
+                <Tappable scaleTo={0.98}>
                   <ListCard
                     item={item}
                     rating={ratings.get(item.media_id)}
                     progress={progressMap.get(item.media_id)}
                     dates={finishedDatesMap.get(item.media_id)}
                   />
-                </Pressable>
+                </Tappable>
               </Link>
             ) : (
               <Link href={{ pathname: '/media/[id]', params: { id: String(item.media_id) } }} asChild>
-                <Pressable style={{ width: cardWidth }}>
+                <Tappable scaleTo={0.96} style={{ width: cardWidth }}>
                   <ThemedView type="backgroundElement" style={styles.card}>
                     <View style={styles.coverWrap}>
                       <Image
@@ -1093,7 +1094,7 @@ export default function LibraryScreen() {
                       )}
                     </View>
                   </ThemedView>
-                </Pressable>
+                </Tappable>
               </Link>
             )
           }
