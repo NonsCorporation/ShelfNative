@@ -10,6 +10,17 @@ import { MediaType } from '@/lib/media';
 
 export type ChallengePeriod = '' | 'yearly' | 'monthly';
 
+/** A challenge's scope condition (genre/person/tag/year/list) — server-
+ *  resolved `label` for list/person conditions. Port of nons-library's
+ *  types.ts ChallengeCondition. */
+export type ChallengeCondition = {
+  field: 'genre' | 'person_uuid' | 'tag_id' | 'year' | 'list_id';
+  op: 'eq' | 'gte' | 'lte' | 'contains';
+  value: string;
+  label?: string;
+  href?: string;
+};
+
 export type Challenge = {
   id: number;
   uuid: string;
@@ -24,6 +35,7 @@ export type Challenge = {
   target_count: number | null;
   start_date: number;
   end_date: number;
+  conditions: ChallengeCondition[];
   created_at: number;
   participants: number;
   joined: boolean;
@@ -46,10 +58,47 @@ async function joinChallenge(id: number): Promise<Challenge> {
   return (await res.json()) as Challenge;
 }
 
+async function leaveChallenge(id: number): Promise<void> {
+  const res = await libraryFetch(`/api/challenges/${id}/join`, { method: 'DELETE' });
+  if (!res.ok) throw new Error('Failed to leave challenge');
+}
+
 export const challengeService = {
   listChallenges,
   joinChallenge,
+  leaveChallenge,
 };
+
+/** "60" for a fixed target, or "everything matching" for a null target_count.
+ *  Port of nons-library's lib/challenge.ts goalLabel. */
+export function goalLabel(challenge: Challenge): string {
+  return challenge.target_count != null ? String(challenge.target_count) : 'everything matching';
+}
+
+/** True for a per-participant goal challenge (each reader sets their own
+ *  number), e.g. the official yearly reading challenge. */
+export function isGoalChallenge(challenge: Challenge): boolean {
+  return challenge.period !== '';
+}
+
+/** A challenge condition → its display text. Port of nons-library's
+ *  lib/challenge.ts conditionText, without the `t()` translation layer. */
+export function conditionText(cond: ChallengeCondition): string {
+  switch (cond.field) {
+    case 'list_id':
+      return `From: ${cond.label || cond.value}`;
+    case 'person_uuid':
+      return cond.label || cond.value;
+    case 'genre':
+      return `Genre: ${cond.label || cond.value}`;
+    case 'year':
+      if (cond.op === 'gte') return `${cond.value}+`;
+      if (cond.op === 'lte') return `To ${cond.value}`;
+      return cond.label || cond.value;
+    default:
+      return cond.label || cond.value;
+  }
+}
 
 /** The year an official period challenge covers, from its start date. */
 export function challengeYear(challenge: Challenge): number {
