@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import AwardsSection from '@/components/awards-section';
 import CastCrewSection from '@/components/cast-crew-section';
+import FinishSheet from '@/components/finish-sheet';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -289,6 +290,10 @@ export default function MediaDetailScreen() {
   const [coverRatio, setCoverRatio] = useState(2 / 3);
 
   const [sheetOpen, setSheetOpen] = useState(false);
+  // Rating/review "ending" sheet — mirrors nons-library's FinishModal,
+  // opened in place of an immediate status change when the user picks
+  // "Already read"/"Already watched" (see changeStatus below).
+  const [finishSheetOpen, setFinishSheetOpen] = useState(false);
   const { collections, createCollection: createCollectionCtx } = useCollections();
   const [itemCollectionIds, setItemCollectionIds] = useState<number[]>([]);
   const [creatingCollection, setCreatingCollection] = useState(false);
@@ -1507,7 +1512,17 @@ export default function MediaDetailScreen() {
                 return (
                   <Pressable
                     key={status}
-                    onPress={() => changeStatus(status)}
+                    onPress={() => {
+                      // Mirrors nons-library's ShelfStatusBar onStatusChange:
+                      // "done" doesn't apply immediately, it opens the rating
+                      // sheet first (see FinishSheet's onFinished below).
+                      if (status === 'done') {
+                        setSheetOpen(false);
+                        setFinishSheetOpen(true);
+                        return;
+                      }
+                      changeStatus(status);
+                    }}
                     style={[
                       styles.statusOption,
                       { borderColor: color, backgroundColor: isCurrent ? `${color}26` : 'transparent' },
@@ -1764,6 +1779,22 @@ export default function MediaDetailScreen() {
           </ThemedView>
         </SafeAreaView>
       </Modal>
+
+      <FinishSheet
+        visible={finishSheetOpen}
+        media={
+          media
+            ? { id: media.id, type: media.type, title: displayTitle ?? media.title, author: media.author, director: media.director, coverUrl }
+            : null
+        }
+        onClose={() => setFinishSheetOpen(false)}
+        onFinished={({ rating, review }) => {
+          setShelfStatus('done');
+          setUserRating(rating);
+          setUserReview(review);
+          setFinishSheetOpen(false);
+        }}
+      />
     </ThemedView>
   );
 }
