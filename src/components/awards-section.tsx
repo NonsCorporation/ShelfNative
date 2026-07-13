@@ -107,6 +107,8 @@ const styles = StyleSheet.create({
     marginTop: Spacing.four,
   },
   label: {
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
     marginBottom: Spacing.two,
   },
   scroller: {

@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { Link } from 'expo-router';
+import { Link, useRouter } from 'expo-router';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -15,17 +15,21 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/contexts/auth-context';
+import { useCollections } from '@/contexts/collection-context';
+import { useLists } from '@/contexts/list-context';
 import { useTheme } from '@/hooks/use-theme';
 import { libraryFetch } from '@/lib/api';
 import { creatorLine, MediaType, NONS_PRIMARY, ShelfStatus, STATUS_COLOR, statusLabel, TYPE_SYMBOL } from '@/lib/media';
+import { Collection } from '@/services/collectionService';
 
-type SortKey = 'added' | 'rating' | 'title' | 'year' | 'finished';
+type SortKey = 'added' | 'rating' | 'title' | 'year' | 'finished' | 'activity';
 type SortDir = 'asc' | 'desc';
 
 interface Media {
@@ -62,12 +66,6 @@ interface ShelfItem {
   media: Media;
   edition_id?: number;
   edition?: EditionRef;
-}
-
-interface Collection {
-  id: number;
-  name: string;
-  count: number;
 }
 
 // nons-library-server's Rating model carries both fields together (value:
@@ -107,6 +105,14 @@ const STATUS_OPTIONS: { value: ShelfStatus; label: string }[] = [
 // status-colored dot instead.
 const ALL_SHELVES_ICON = { ios: 'square.stack' as const, android: 'layers' as const, web: 'layers' as const };
 const FOLDER_ICON = { ios: 'folder' as const, android: 'folder' as const, web: 'folder' as const };
+// Matches nons-library's list icon (IoLayersOutline) and the collection
+// chip's settings gear (IoSettingsOutline), for the Lists row and the
+// per-collection manage sheet added here.
+const LAYERS_ICON = { ios: 'square.stack.3d.up' as const, android: 'layers' as const, web: 'layers' as const };
+const SETTINGS_ICON = { ios: 'gearshape' as const, android: 'settings' as const, web: 'settings' as const };
+const ADD_ICON = { ios: 'plus' as const, android: 'add' as const, web: 'add' as const };
+const CLOSE_ICON = { ios: 'xmark' as const, android: 'close' as const, web: 'close' as const };
+const TRASH_ICON = { ios: 'trash' as const, android: 'delete' as const, web: 'delete' as const };
 // Matches nons-library's hasRating/hasReview toggle icons (IoStar, IoChatbubbleOutline).
 const RATED_ICON = { ios: 'star' as const, android: 'star' as const, web: 'star' as const };
 const REVIEWED_ICON = { ios: 'bubble.left' as const, android: 'chat_bubble' as const, web: 'chat_bubble' as const };
@@ -136,6 +142,7 @@ const PAGE_SIZE = 24;
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'added', label: 'Recently added' },
+  { value: 'activity', label: 'Recent activity' },
   { value: 'rating', label: 'Rating' },
   { value: 'title', label: 'Title' },
   { value: 'year', label: 'Year' },
@@ -159,12 +166,18 @@ function Chip({
   selected,
   onPress,
   leading,
+  trailing,
 }: {
   label: string;
   count?: number;
   selected: boolean;
   onPress: () => void;
   leading?: ReactNode;
+  // Rendered inside the pill, after the count — e.g. a settings gear that
+  // opens its own sheet without acting as the chip's own (filter) tap target.
+  // A nested Pressable here still gets its own taps in RN's touch handling,
+  // so it doesn't fire the outer chip's onPress.
+  trailing?: ReactNode;
 }) {
   const theme = useTheme();
   return (
@@ -189,6 +202,7 @@ function Chip({
       {typeof count === 'number' && (
         <Text style={[styles.chipCount, { color: theme.textSecondary }]}>{count}</Text>
       )}
+      {trailing}
     </Pressable>
   );
 }
@@ -358,12 +372,15 @@ function StatItem({ label, value }: { label: string; value: number }) {
 
 export default function LibraryScreen() {
   const theme = useTheme();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { isAuthenticated, isLoading: authLoading } = useAuth();
   const { width } = useWindowDimensions();
   const [items, setItems] = useState<ShelfItem[] | null>(null);
   const [total, setTotal] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [collections, setCollections] = useState<Collection[]>([]);
+  const { collections, createCollection, renameCollection, deleteCollection } = useCollections();
+  const { lists, createList } = useLists();
   const [ratings, setRatings] = useState<Map<number, RatingInfo>>(new Map());
   const [progressMap, setProgressMap] = useState<Map<number, ItemProgress>>(new Map());
   const [finishedDatesMap, setFinishedDatesMap] = useState<Map<number, ReadDatesInfo>>(new Map());
@@ -392,6 +409,84 @@ export default function LibraryScreen() {
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [view, setView] = useState<'grid' | 'list'>('grid');
+
+  // Create/manage flows for Collections and Lists — mirrors nons-library's
+  // Library.tsx sidebar (inline "+ new" row that turns into a text input,
+  // and a settings sheet for rename/delete opened per collection/list).
+  const [creatingCollection, setCreatingCollection] = useState(false);
+  const [newCollectionName, setNewCollectionName] = useState('');
+  const [managingCollection, setManagingCollection] = useState<Collection | null>(null);
+  const [collectionRenameValue, setCollectionRenameValue] = useState('');
+  const [collectionBusy, setCollectionBusy] = useState(false);
+  const [confirmDeleteCollection, setConfirmDeleteCollection] = useState(false);
+
+  const [creatingList, setCreatingList] = useState(false);
+  const [newListTitle, setNewListTitle] = useState('');
+
+  const commitCreateCollection = useCallback(async () => {
+    const name = newCollectionName.trim();
+    setNewCollectionName('');
+    setCreatingCollection(false);
+    if (!name) return;
+    try {
+      await createCollection(name);
+    } catch {
+      // Optimistic UI already reverted by clearing the input above; nothing
+      // else to roll back since the chip list only grows on success.
+    }
+  }, [newCollectionName, createCollection]);
+
+  const commitCreateList = useCallback(async () => {
+    const title = newListTitle.trim();
+    setNewListTitle('');
+    setCreatingList(false);
+    if (!title) return;
+    try {
+      const l = await createList(title);
+      router.push({ pathname: '/list/[id]', params: { id: String(l.id) } });
+    } catch {
+      // Creation failed — stay on the Library tab, chip list unchanged.
+    }
+  }, [newListTitle, createList, router]);
+
+  const openManageCollection = useCallback((col: Collection) => {
+    setManagingCollection(col);
+    setCollectionRenameValue(col.name);
+    setConfirmDeleteCollection(false);
+  }, []);
+
+  const commitRenameCollection = useCallback(async () => {
+    if (!managingCollection) return;
+    const name = collectionRenameValue.trim();
+    if (!name || name === managingCollection.name) {
+      setManagingCollection(null);
+      return;
+    }
+    setCollectionBusy(true);
+    try {
+      await renameCollection(managingCollection.id, name);
+      setManagingCollection(null);
+    } catch {
+      // Leave the sheet open with the attempted value so the user can retry.
+    } finally {
+      setCollectionBusy(false);
+    }
+  }, [managingCollection, collectionRenameValue, renameCollection]);
+
+  const confirmDeleteCollectionNow = useCallback(async () => {
+    if (!managingCollection) return;
+    setCollectionBusy(true);
+    try {
+      await deleteCollection(managingCollection.id);
+      if (collectionId === managingCollection.id) setCollectionId(null);
+      setConfirmDeleteCollection(false);
+      setManagingCollection(null);
+    } catch {
+      setConfirmDeleteCollection(false);
+    } finally {
+      setCollectionBusy(false);
+    }
+  }, [managingCollection, deleteCollection, collectionId]);
 
   const toggleType = useCallback((type: MediaType) => {
     setSelectedTypes((prev) => {
@@ -424,25 +519,22 @@ export default function LibraryScreen() {
   );
 
   // The first page for the current filters/sort — refetched (replacing
-  // `items`) whenever any of them change. Collections/ratings are
-  // supplementary (collection chips + the "Rated" filter/star display): if
-  // either fails, degrade gracefully rather than blocking the whole screen.
+  // `items`) whenever any of them change. Ratings are supplementary (the
+  // "Rated" filter/star display): if it fails, degrade gracefully rather
+  // than blocking the whole screen. Collections/Lists are no longer fetched
+  // here — they're owned by CollectionProvider/ListProvider (see
+  // contexts/collection-context.tsx, contexts/list-context.tsx) and shared
+  // with the media detail screen.
   const load = useCallback(async () => {
     try {
-      const [shelfRes, collectionsRes, ratingsRes] = await Promise.all([
+      const [shelfRes, ratingsRes] = await Promise.all([
         libraryFetch(`/api/shelf?${buildShelfParams(0)}`),
-        libraryFetch('/api/collections'),
         libraryFetch('/api/ratings'),
       ]);
       if (!shelfRes.ok) throw new Error(`request failed (${shelfRes.status})`);
       const shelfData = await shelfRes.json();
       setItems(shelfData.items ?? []);
       setTotal(shelfData.total ?? 0);
-
-      if (collectionsRes.ok) {
-        const collectionsData = await collectionsRes.json();
-        setCollections(collectionsData.collections ?? []);
-      }
 
       if (ratingsRes.ok) {
         const ratingsData = await ratingsRes.json();
@@ -734,27 +826,110 @@ export default function LibraryScreen() {
                 ))}
               </FilterRow>
 
-              {collections.length > 0 && (
-                <FilterRow>
+              <FilterRow>
+                {collections.length > 0 && (
                   <Chip label="All" selected={collectionId === null} onPress={() => setCollectionId(null)} />
-                  {collections.map((c) => (
-                    <Chip
-                      key={c.id}
-                      label={c.name}
-                      count={c.count}
-                      selected={collectionId === c.id}
-                      onPress={() => setCollectionId(c.id)}
-                      leading={
-                        <SymbolView
-                          name={FOLDER_ICON}
-                          tintColor={collectionId === c.id ? theme.text : theme.textSecondary}
-                          size={13}
-                        />
-                      }
+                )}
+                {collections.map((c) => (
+                  <Chip
+                    key={c.id}
+                    label={c.name}
+                    count={c.count}
+                    selected={collectionId === c.id}
+                    onPress={() => setCollectionId(c.id)}
+                    leading={
+                      <SymbolView
+                        name={FOLDER_ICON}
+                        tintColor={collectionId === c.id ? theme.text : theme.textSecondary}
+                        size={13}
+                      />
+                    }
+                    trailing={
+                      <Pressable onPress={() => openManageCollection(c)} hitSlop={8} style={styles.chipGear}>
+                        <SymbolView name={SETTINGS_ICON} tintColor={theme.textSecondary} size={12} />
+                      </Pressable>
+                    }
+                  />
+                ))}
+                {creatingCollection ? (
+                  <View style={[styles.newChipInputRow, { borderColor: theme.backgroundElement }]}>
+                    <TextInput
+                      value={newCollectionName}
+                      onChangeText={setNewCollectionName}
+                      placeholder="Collection name"
+                      placeholderTextColor={theme.textSecondary}
+                      autoFocus
+                      onSubmitEditing={commitCreateCollection}
+                      style={[styles.newChipInput, { color: theme.text }]}
                     />
-                  ))}
-                </FilterRow>
-              )}
+                    <Pressable onPress={commitCreateCollection} hitSlop={8}>
+                      <SymbolView name={CHECK_ICON} tintColor={theme.text} size={14} />
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        setCreatingCollection(false);
+                        setNewCollectionName('');
+                      }}
+                      hitSlop={8}>
+                      <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={14} />
+                    </Pressable>
+                  </View>
+                ) : (
+                  <Chip
+                    label="New collection"
+                    selected={false}
+                    onPress={() => setCreatingCollection(true)}
+                    leading={<SymbolView name={ADD_ICON} tintColor={theme.textSecondary} size={12} />}
+                  />
+                )}
+              </FilterRow>
+
+              {/* Curated public lists — separate from Collections, mirrors
+                  nons-library's Lists sidebar row (Library.tsx:820-872). No
+                  filter semantics here; tapping opens the list's own screen. */}
+              <FilterRow>
+                {lists.map((l) => (
+                  <Chip
+                    key={l.id}
+                    label={l.title}
+                    count={l.count}
+                    selected={false}
+                    onPress={() => router.push({ pathname: '/list/[id]', params: { id: String(l.id) } })}
+                    leading={<SymbolView name={LAYERS_ICON} tintColor={theme.textSecondary} size={13} />}
+                  />
+                ))}
+                {creatingList ? (
+                  <View style={[styles.newChipInputRow, { borderColor: theme.backgroundElement }]}>
+                    <TextInput
+                      value={newListTitle}
+                      onChangeText={setNewListTitle}
+                      placeholder="List title"
+                      placeholderTextColor={theme.textSecondary}
+                      autoFocus
+                      onSubmitEditing={commitCreateList}
+                      style={[styles.newChipInput, { color: theme.text }]}
+                    />
+                    <Pressable onPress={commitCreateList} hitSlop={8}>
+                      <SymbolView name={CHECK_ICON} tintColor={theme.text} size={14} />
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        setCreatingList(false);
+                        setNewListTitle('');
+                      }}
+                      hitSlop={8}>
+                      <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={14} />
+                    </Pressable>
+                  </View>
+                ) : (
+                  <Chip
+                    label="New list"
+                    selected={false}
+                    onPress={() => setCreatingList(true)}
+                    leading={<SymbolView name={ADD_ICON} tintColor={theme.textSecondary} size={12} />}
+                  />
+                )}
+              </FilterRow>
 
               {/* Book/movie/series toggle (multi-select — none selected means
                   all types) plus reviewed/rated, icon-only. Mirrors
@@ -941,6 +1116,62 @@ export default function LibraryScreen() {
           </ThemedView>
         </SafeAreaView>
       </Modal>
+
+      {/* Collection manage sheet — rename (editable title) + delete, mirrors
+          nons-library's CollectionSettingsModal minus the bulk "move items"
+          feature (no native equivalent yet, not asked for). The safe-area
+          bottom inset is baked into the sheet's own paddingBottom (not left
+          to an outer SafeAreaView's transparent padding) so the sheet's
+          background actually reaches the true screen edge instead of
+          leaving a gap of bare backdrop under the home indicator. */}
+      <Modal
+        visible={!!managingCollection}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setManagingCollection(null)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setManagingCollection(null)} />
+        <View style={styles.sortSheetWrap} pointerEvents="box-none">
+          <ThemedView
+            type="backgroundElement"
+            style={[styles.sortSheet, styles.manageSheet, { paddingBottom: insets.bottom + Spacing.three }]}>
+            <View style={[styles.sortSheetHandle, { backgroundColor: theme.backgroundSelected }]} />
+            <View style={styles.manageSheetRow}>
+              <TextInput
+                value={collectionRenameValue}
+                onChangeText={setCollectionRenameValue}
+                onSubmitEditing={commitRenameCollection}
+                onBlur={commitRenameCollection}
+                style={[styles.manageSheetInput, { color: theme.text }]}
+              />
+              <Pressable
+                onPress={() => setManagingCollection(null)}
+                hitSlop={8}
+                style={styles.manageSheetCloseButton}>
+                <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={18} />
+              </Pressable>
+            </View>
+            <View style={[styles.manageSheetDivider, { backgroundColor: theme.backgroundSelected }]} />
+            <Pressable
+              onPress={() => setConfirmDeleteCollection(true)}
+              style={styles.deleteRow}
+              disabled={collectionBusy}
+              hitSlop={8}>
+              <SymbolView name={TRASH_ICON} tintColor="#ff6b6b" size={16} />
+              <Text style={[styles.deleteText, { color: '#ff6b6b' }]}>Delete this collection</Text>
+            </Pressable>
+          </ThemedView>
+        </View>
+      </Modal>
+
+      <ConfirmDialog
+        visible={confirmDeleteCollection}
+        title="Delete collection?"
+        message={managingCollection ? `"${managingCollection.name}" will be removed. Items stay on your shelf.` : undefined}
+        confirmText="Delete"
+        busy={collectionBusy}
+        onConfirm={confirmDeleteCollectionNow}
+        onCancel={() => setConfirmDeleteCollection(false)}
+      />
     </ThemedView>
   );
 }
@@ -1044,6 +1275,56 @@ const styles = StyleSheet.create({
   chipCount: {
     fontSize: 11,
     opacity: 0.7,
+  },
+  chipGear: {
+    marginLeft: Spacing.half,
+    padding: Spacing.half,
+  },
+  newChipInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    borderRadius: Spacing.four,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one,
+  },
+  newChipInput: {
+    fontSize: 13,
+    minWidth: 100,
+  },
+  manageSheet: {
+    paddingHorizontal: Spacing.four,
+  },
+  manageSheetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+    paddingVertical: Spacing.two,
+  },
+  manageSheetInput: {
+    fontSize: 18,
+    fontWeight: '700',
+    flex: 1,
+    paddingVertical: Spacing.one,
+  },
+  manageSheetCloseButton: {
+    padding: Spacing.one,
+  },
+  manageSheetDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginVertical: Spacing.two,
+  },
+  deleteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingVertical: Spacing.two,
+  },
+  deleteText: {
+    fontSize: 15,
+    fontWeight: '600',
   },
   statusDot: {
     width: 8,

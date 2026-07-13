@@ -21,5 +21,15 @@ export interface MediaCredits {
 export async function getMediaCredits(mediaId: string): Promise<MediaCredits | null> {
   const res = await libraryFetch(`/api/media/${mediaId}/credits`);
   if (!res.ok) return null;
-  return res.json();
+  const data = await res.json();
+  // The server omits empty role arrays rather than sending `[]`, so default
+  // each one — otherwise CastCrewSection's `.length`/`.map` calls on a
+  // missing field throw instead of just treating that role as empty.
+  return {
+    cast: data.cast ?? [],
+    directors: data.directors ?? [],
+    writers: data.writers ?? [],
+    authors: data.authors ?? [],
+    translators: data.translators ?? [],
+  };
 }

@@ -22,11 +22,15 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/contexts/auth-context';
+import { useCollections } from '@/contexts/collection-context';
+import { useLists } from '@/contexts/list-context';
 import { useTheme } from '@/hooks/use-theme';
 import { relativeTime } from '@/lib/activity';
 import { libraryFetch } from '@/lib/api';
 import { creatorLine, MediaType, NONS_PRIMARY, shelfOptionLabel, ShelfStatus, STATUS_COLOR, TYPE_SYMBOL } from '@/lib/media';
 import { colorFor, CommunityReview, getFriendIds, getReviews, ReviewSort, ReviewsPage } from '@/lib/reviews';
+import { collectionService } from '@/services/collectionService';
+import { listService } from '@/services/listService';
 
 const BACK_ICON = { ios: 'chevron.left' as const, android: 'arrow_back' as const, web: 'arrow_back' as const };
 const CHEVRON_DOWN_ICON = { ios: 'chevron.down' as const, android: 'expand_more' as const, web: 'expand_more' as const };
@@ -35,6 +39,7 @@ const CHEVRON_RIGHT_ICON = { ios: 'chevron.right' as const, android: 'chevron_ri
 const ADD_ICON = { ios: 'plus' as const, android: 'add' as const, web: 'add' as const };
 const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 'check' as const };
 const CLOSE_ICON = { ios: 'xmark' as const, android: 'close' as const, web: 'close' as const };
+const LAYERS_ICON = { ios: 'square.stack.3d.up' as const, android: 'layers' as const, web: 'layers' as const };
 // Matches nons-library's ShelfStatusBar "update progress" button (IoTrendingUpOutline).
 const PROGRESS_ICON = { ios: 'chart.line.uptrend.xyaxis' as const, android: 'trending_up' as const, web: 'trending_up' as const };
 // Matches nons-library's private-note section (FiClipboard title icon, IoLockClosedOutline "only visible to you" hint).
@@ -49,6 +54,12 @@ const REVIEW_SORTS: { key: ReviewSort; label: string }[] = [
 ];
 const REVIEWS_PER_PAGE = 10;
 const EMPTY_REVIEWS_PAGE: ReviewsPage = { items: [], total: 0, average: 0, count: 0 };
+
+// A genre array element as either a plain string or a {name}/{label}-shaped
+// object — normalizes to display text, trimmed.
+function genreLabel(g: string | { name?: string; label?: string }): string {
+  return (typeof g === 'string' ? g : (g?.name ?? g?.label ?? '')).trim();
+}
 
 // How full star `i` (0-indexed) should read for a 0-10 rating value, at
 // half-star steps — same math as lib/activity.ts's starStates(), just
@@ -193,12 +204,6 @@ const STATUS_ORDER: ShelfStatus[] = ['wishlist', 'active', 'done', 'dnf'];
 // cover at Tailwind's w-24 (96px) rather than filling the screen width.
 const COVER_WIDTH = 96;
 
-interface Collection {
-  id: number;
-  name: string;
-  count: number;
-}
-
 // Mirrors nons-library-server's Edition JSON (media_model.Edition), same
 // fields librarianService.ts's Edition type carries — only the read-only
 // display fields the carousel below actually renders.
@@ -248,7 +253,11 @@ interface MediaDetail {
   author?: string;
   director?: string;
   year?: number;
-  genres?: string;
+  // The server has sent this as a comma-joined string, an array of plain
+  // strings, or an array of {name}/{label}-shaped genre objects depending on
+  // endpoint/version — normalized below (see genreLabel) rather than
+  // trusting any one shape outright.
+  genres?: string | (string | { name?: string; label?: string })[];
   cover_url?: string;
   description?: string;
   pages?: number;
@@ -275,10 +284,14 @@ export default function MediaDetailScreen() {
   const [coverRatio, setCoverRatio] = useState(2 / 3);
 
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [collections, setCollections] = useState<Collection[]>([]);
+  const { collections, createCollection: createCollectionCtx } = useCollections();
   const [itemCollectionIds, setItemCollectionIds] = useState<number[]>([]);
   const [creatingCollection, setCreatingCollection] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState('');
+  const { lists, createList: createListCtx } = useLists();
+  const [itemListIds, setItemListIds] = useState<number[]>([]);
+  const [creatingList, setCreatingList] = useState(false);
+  const [newListTitle, setNewListTitle] = useState('');
   // Enriches the "Reading"/"Watching" label with the latest progress, same as
   // ShelfStatusBar — only fetched once the item is actually active.
   const [progressLabel, setProgressLabel] = useState<string | null>(null);
@@ -596,26 +609,22 @@ export default function MediaDetailScreen() {
     };
   }, [media, commSort, commWithReview, commPage]);
 
-  // The user's collections + which ones already contain this item — fetched
-  // once the item itself is known, not lazily on sheet-open like the web
-  // popover (simpler, and this screen has no other reason to avoid the call).
+  // Which of the user's collections/lists (from CollectionProvider/
+  // ListProvider — see contexts/collection-context.tsx, list-context.tsx)
+  // already contain this item — fetched once the item itself is known, not
+  // lazily on sheet-open like the web popover (simpler, and this screen has
+  // no other reason to avoid the call).
   useEffect(() => {
     if (!media) return;
     let cancelled = false;
     (async () => {
-      const [collectionsRes, itemColsRes] = await Promise.all([
-        libraryFetch('/api/collections'),
-        libraryFetch(`/api/shelf/${media.id}/collections`),
+      const [colIds, listIds] = await Promise.all([
+        collectionService.getItemCollections(media.id),
+        listService.getItemLists(media.id),
       ]);
       if (cancelled) return;
-      if (collectionsRes.ok) {
-        const data = await collectionsRes.json();
-        setCollections(data.collections ?? []);
-      }
-      if (itemColsRes.ok) {
-        const data = await itemColsRes.json();
-        setItemCollectionIds(data.collection_ids ?? []);
-      }
+      setItemCollectionIds(colIds);
+      setItemListIds(listIds);
     })();
     return () => {
       cancelled = true;
@@ -686,11 +695,7 @@ export default function MediaDetailScreen() {
         : [...itemCollectionIds, collectionId];
       setItemCollectionIds(next);
       try {
-        await libraryFetch(`/api/shelf/${media.id}/collections`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ collection_ids: next }),
-        });
+        await collectionService.setItemCollections(media.id, next);
       } catch {
         // best-effort
       }
@@ -702,29 +707,47 @@ export default function MediaDetailScreen() {
     const name = newCollectionName.trim();
     if (!name || !media) return;
     try {
-      const res = await libraryFetch('/api/collections', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name }),
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      const collection: Collection = data.collection;
-      setCollections((prev) => [...prev, collection]);
+      const collection = await createCollectionCtx(name);
       setNewCollectionName('');
       setCreatingCollection(false);
 
       const next = [...itemCollectionIds, collection.id];
       setItemCollectionIds(next);
-      await libraryFetch(`/api/shelf/${media.id}/collections`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ collection_ids: next }),
-      });
+      await collectionService.setItemCollections(media.id, next);
     } catch {
       // best-effort
     }
-  }, [newCollectionName, media, itemCollectionIds]);
+  }, [newCollectionName, media, itemCollectionIds, createCollectionCtx]);
+
+  const toggleList = useCallback(
+    async (listId: number) => {
+      if (!media) return;
+      const inList = itemListIds.includes(listId);
+      setItemListIds((prev) => (inList ? prev.filter((lid) => lid !== listId) : [...prev, listId]));
+      try {
+        if (inList) await listService.removeListItem(listId, media.id);
+        else await listService.addListItem(listId, media.id);
+      } catch {
+        // best-effort
+      }
+    },
+    [media, itemListIds]
+  );
+
+  const createList = useCallback(async () => {
+    const title = newListTitle.trim();
+    if (!title || !media) return;
+    try {
+      const list = await createListCtx(title);
+      setNewListTitle('');
+      setCreatingList(false);
+
+      setItemListIds((prev) => [...prev, list.id]);
+      await listService.addListItem(list.id, media.id);
+    } catch {
+      // best-effort
+    }
+  }, [newListTitle, media, createListCtx]);
 
   const openProgressModal = useCallback(async () => {
     if (!media) return;
@@ -823,12 +846,14 @@ export default function MediaDetailScreen() {
     [episodesData]
   );
 
-  const genres = media?.genres
-    ? media.genres
-        .split(',')
-        .map((g) => g.trim())
-        .filter(Boolean)
-    : [];
+  const genres = !media?.genres
+    ? []
+    : Array.isArray(media.genres)
+      ? media.genres.map(genreLabel).filter(Boolean)
+      : media.genres
+          .split(',')
+          .map((g) => g.trim())
+          .filter(Boolean);
 
   const hasMoreEditions = editions.length < editionsTotal;
   const totalCommPages = Math.max(1, Math.ceil(reviewsPage.total / REVIEWS_PER_PAGE));
@@ -1459,6 +1484,7 @@ export default function MediaDetailScreen() {
               </Pressable>
             </View>
 
+            <ScrollView style={styles.statusListsScroll} showsVerticalScrollIndicator={false}>
             <View style={styles.statusOptionsRow}>
               {STATUS_ORDER.map((status) => {
                 const color = STATUS_COLOR[status];
@@ -1549,6 +1575,77 @@ export default function MediaDetailScreen() {
                 <Text style={[styles.newCollectionButtonText, { color: theme.textSecondary }]}>New collection</Text>
               </Pressable>
             )}
+
+            <View style={[styles.sheetDivider, { backgroundColor: theme.backgroundSelected }]} />
+
+            <ThemedText type="small" themeColor="textSecondary" style={styles.collectionsLabel}>
+              Lists
+            </ThemedText>
+
+            {lists.length === 0 && !creatingList ? (
+              <ThemedText type="small" themeColor="textSecondary">
+                No lists yet
+              </ThemedText>
+            ) : (
+              <View style={styles.collectionsRow}>
+                {lists.map((l) => {
+                  const on = itemListIds.includes(l.id);
+                  return (
+                    <Pressable
+                      key={l.id}
+                      onPress={() => toggleList(l.id)}
+                      style={[
+                        styles.collectionChip,
+                        on
+                          ? { backgroundColor: `${NONS_PRIMARY}33`, borderColor: 'transparent' }
+                          : { borderColor: theme.backgroundElement },
+                      ]}>
+                      <SymbolView
+                        name={on ? CHECK_ICON : ADD_ICON}
+                        tintColor={on ? NONS_PRIMARY : theme.textSecondary}
+                        size={12}
+                      />
+                      <Text style={[styles.collectionChipText, { color: on ? NONS_PRIMARY : theme.textSecondary }]}>
+                        {l.title}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+
+            {creatingList ? (
+              <View style={styles.newCollectionRow}>
+                <TextInput
+                  value={newListTitle}
+                  onChangeText={setNewListTitle}
+                  placeholder="List title"
+                  placeholderTextColor={theme.textSecondary}
+                  autoFocus
+                  onSubmitEditing={createList}
+                  style={[styles.newCollectionInput, { backgroundColor: theme.background, color: theme.text }]}
+                />
+                <Pressable onPress={createList} disabled={!newListTitle.trim()}>
+                  <Text style={[styles.newCollectionCreateText, { opacity: newListTitle.trim() ? 1 : 0.4 }]}>
+                    Create
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setCreatingList(false);
+                    setNewListTitle('');
+                  }}
+                  hitSlop={8}>
+                  <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={16} />
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable onPress={() => setCreatingList(true)} style={styles.newCollectionButton}>
+                <SymbolView name={LAYERS_ICON} tintColor={theme.textSecondary} size={13} />
+                <Text style={[styles.newCollectionButtonText, { color: theme.textSecondary }]}>New list</Text>
+              </Pressable>
+            )}
+            </ScrollView>
           </ThemedView>
         </SafeAreaView>
       </Modal>
@@ -2036,6 +2133,11 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.three,
     paddingHorizontal: Spacing.four,
     paddingBottom: Spacing.four,
+  },
+  statusListsScroll: {
+    // Status + Collections + Lists together can outgrow the screen on
+    // smaller devices now that there are two chip sections instead of one.
+    maxHeight: 480,
   },
   sheetHeader: {
     flexDirection: 'row',

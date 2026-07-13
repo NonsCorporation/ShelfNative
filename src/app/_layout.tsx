@@ -4,6 +4,8 @@ import { useColorScheme } from 'react-native';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { AuthProvider, useAuth } from '@/contexts/auth-context';
+import { CollectionProvider } from '@/contexts/collection-context';
+import { ListProvider } from '@/contexts/list-context';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -26,6 +28,7 @@ function RootNavigator() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="media/[id]" />
         <Stack.Screen name="search" />
+        <Stack.Screen name="list/[id]" />
       </Stack.Protected>
       <Stack.Protected guard={!isAuthenticated}>
         <Stack.Screen name="login" />
@@ -40,7 +43,11 @@ export default function RootLayout() {
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <AnimatedSplashOverlay />
       <AuthProvider>
-        <RootNavigator />
+        <CollectionProvider>
+          <ListProvider>
+            <RootNavigator />
+          </ListProvider>
+        </CollectionProvider>
       </AuthProvider>
     </ThemeProvider>
   );
