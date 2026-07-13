@@ -342,88 +342,93 @@ export function ProfileContent({ usernameOverride }: { usernameOverride?: string
         </View>
       </ThemedView>
 
-      {/* Stats teaser — no dedicated stats screen yet, so this is a static
-          preview rather than a link. */}
-      <View style={[styles.statsTeaser, { backgroundColor: theme.backgroundSelected }]}>
-        <View style={[styles.statsChartWrap, { backgroundColor: theme.background }]}>
-          <Svg width={STATS_CHART_SIZE} height={STATS_CHART_SIZE} viewBox={`0 0 ${STATS_CHART_SIZE} ${STATS_CHART_SIZE}`}>
-            {/* barely-visible grid squares */}
-            {STATS_GRID_LINES.map((t) => (
-              <Line
-                key={`v-${t}`}
-                x1={STATS_CHART_PAD + t * STATS_CHART_INNER}
-                y1={STATS_CHART_PAD}
-                x2={STATS_CHART_PAD + t * STATS_CHART_INNER}
-                y2={STATS_CHART_SIZE - STATS_CHART_PAD}
-                stroke="#ffffff"
-                strokeWidth={0.5}
-                opacity={0.12}
-              />
-            ))}
-            {STATS_GRID_LINES.map((t) => (
-              <Line
-                key={`h-${t}`}
-                x1={STATS_CHART_PAD}
-                y1={STATS_CHART_PAD + t * STATS_CHART_INNER}
-                x2={STATS_CHART_SIZE - STATS_CHART_PAD}
-                y2={STATS_CHART_PAD + t * STATS_CHART_INNER}
-                stroke="#ffffff"
-                strokeWidth={0.5}
-                opacity={0.12}
-              />
-            ))}
+      {/* Stats teaser — /statistics always reads the signed-in user's own
+          data (ported from nons-library, which has no per-user stats
+          endpoint), so only link it from your own profile. */}
+      {isSelf ? (
+        <Link href="/statistics" asChild>
+          <Pressable style={StyleSheet.flatten([styles.statsTeaser, { backgroundColor: theme.backgroundSelected }])}>
+            <View style={[styles.statsChartWrap, { backgroundColor: theme.background }]}>
+              <Svg width={STATS_CHART_SIZE} height={STATS_CHART_SIZE} viewBox={`0 0 ${STATS_CHART_SIZE} ${STATS_CHART_SIZE}`}>
+                {/* barely-visible grid squares */}
+                {STATS_GRID_LINES.map((t) => (
+                  <Line
+                    key={`v-${t}`}
+                    x1={STATS_CHART_PAD + t * STATS_CHART_INNER}
+                    y1={STATS_CHART_PAD}
+                    x2={STATS_CHART_PAD + t * STATS_CHART_INNER}
+                    y2={STATS_CHART_SIZE - STATS_CHART_PAD}
+                    stroke="#ffffff"
+                    strokeWidth={0.5}
+                    opacity={0.12}
+                  />
+                ))}
+                {STATS_GRID_LINES.map((t) => (
+                  <Line
+                    key={`h-${t}`}
+                    x1={STATS_CHART_PAD}
+                    y1={STATS_CHART_PAD + t * STATS_CHART_INNER}
+                    x2={STATS_CHART_SIZE - STATS_CHART_PAD}
+                    y2={STATS_CHART_PAD + t * STATS_CHART_INNER}
+                    stroke="#ffffff"
+                    strokeWidth={0.5}
+                    opacity={0.12}
+                  />
+                ))}
 
-            {/* faint axis */}
-            <Line
-              x1={STATS_CHART_PAD}
-              y1={STATS_CHART_PAD}
-              x2={STATS_CHART_PAD}
-              y2={STATS_CHART_SIZE - STATS_CHART_PAD}
-              stroke="#ffffff"
-              strokeWidth={0.5}
-              opacity={0.3}
-              strokeLinecap="round"
-            />
-            <Line
-              x1={STATS_CHART_PAD}
-              y1={STATS_CHART_SIZE - STATS_CHART_PAD}
-              x2={STATS_CHART_SIZE - STATS_CHART_PAD}
-              y2={STATS_CHART_SIZE - STATS_CHART_PAD}
-              stroke="#ffffff"
-              strokeWidth={0.5}
-              opacity={0.3}
-              strokeLinecap="round"
-            />
+                {/* faint axis */}
+                <Line
+                  x1={STATS_CHART_PAD}
+                  y1={STATS_CHART_PAD}
+                  x2={STATS_CHART_PAD}
+                  y2={STATS_CHART_SIZE - STATS_CHART_PAD}
+                  stroke="#ffffff"
+                  strokeWidth={0.5}
+                  opacity={0.3}
+                  strokeLinecap="round"
+                />
+                <Line
+                  x1={STATS_CHART_PAD}
+                  y1={STATS_CHART_SIZE - STATS_CHART_PAD}
+                  x2={STATS_CHART_SIZE - STATS_CHART_PAD}
+                  y2={STATS_CHART_SIZE - STATS_CHART_PAD}
+                  stroke="#ffffff"
+                  strokeWidth={0.5}
+                  opacity={0.3}
+                  strokeLinecap="round"
+                />
 
-            {/* tick marks at each data point */}
-            {statsCurveXY.map(({ x }, i) => (
-              <Line
-                key={i}
-                x1={x}
-                y1={STATS_CHART_SIZE - STATS_CHART_PAD}
-                x2={x}
-                y2={STATS_CHART_SIZE - STATS_CHART_PAD + 3}
-                stroke="#ffffff"
-                strokeWidth={0.75}
-                opacity={0.35}
-              />
-            ))}
+                {/* tick marks at each data point */}
+                {statsCurveXY.map(({ x }, i) => (
+                  <Line
+                    key={i}
+                    x1={x}
+                    y1={STATS_CHART_SIZE - STATS_CHART_PAD}
+                    x2={x}
+                    y2={STATS_CHART_SIZE - STATS_CHART_PAD + 3}
+                    stroke="#ffffff"
+                    strokeWidth={0.75}
+                    opacity={0.35}
+                  />
+                ))}
 
-            <Polyline
-              points={STATS_CURVE_POINTS}
-              fill="none"
-              stroke={NONS_PRIMARY}
-              strokeWidth={2.25}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </Svg>
-        </View>
-        <ThemedText type="smallBold" style={styles.statsTeaserText}>
-          View your library statistics
-        </ThemedText>
-        <SymbolView name={CHEVRON_ICON} tintColor={theme.textSecondary} size={14} />
-      </View>
+                <Polyline
+                  points={STATS_CURVE_POINTS}
+                  fill="none"
+                  stroke={NONS_PRIMARY}
+                  strokeWidth={2.25}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </Svg>
+            </View>
+            <ThemedText type="smallBold" style={styles.statsTeaserText}>
+              View your library statistics
+            </ThemedText>
+            <SymbolView name={CHEVRON_ICON} tintColor={theme.textSecondary} size={14} />
+          </Pressable>
+        </Link>
+      ) : null}
 
       {/* Library preview */}
       <View style={styles.section}>
