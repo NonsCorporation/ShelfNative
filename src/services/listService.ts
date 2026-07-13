@@ -27,7 +27,7 @@ export type CuratedList = {
 /** Slim work shape embedded in a list item — enough for a row + link. */
 export type MediaSummary = {
   id: number;
-  uuid: string;
+  uuid?: string;
   type: MediaType;
   title: string;
   author?: string;

@@ -1,10 +1,11 @@
-import { Link } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ActivityCard, type FriendInfo } from '@/components/activity-card';
+import { ExpandableSearch } from '@/components/expandable-search';
+import { ShelfLogo } from '@/components/shelf-logo';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -14,7 +15,6 @@ import { libraryFetch, nonsFetch } from '@/lib/api';
 import type { ActivityEvent } from '@/lib/activity';
 import type { ShelfStatus } from '@/lib/media';
 
-const SEARCH_ICON = { ios: 'magnifyingglass' as const, android: 'search' as const, web: 'search' as const };
 const PEOPLE_ICON = { ios: 'person.2' as const, android: 'people_outline' as const, web: 'people_outline' as const };
 
 const PAGE_SIZE = 20;
@@ -115,23 +115,18 @@ export default function HomeScreen() {
           contentContainerStyle={styles.listContent}
           ListHeaderComponent={
             <View style={styles.header}>
-              <ThemedText type="subtitle" style={styles.title}>
-                Home
-              </ThemedText>
-
-              <Link href="/search" asChild>
-                {/* Link asChild clones this directly onto its own anchor —
-                    an array style there trips expo-router's "flatten before
-                    passing to a Slot child" check, so this merges into one
-                    object with StyleSheet.flatten instead of the usual
-                    [base, override] array. */}
-                <Pressable style={StyleSheet.flatten([styles.searchBar, { backgroundColor: theme.backgroundElement }])}>
-                  <SymbolView name={SEARCH_ICON} tintColor={theme.textSecondary} size={16} />
-                  <Text style={[styles.searchPlaceholderText, { color: theme.textSecondary }]}>
-                    Search books, movies, series…
-                  </Text>
-                </Pressable>
-              </Link>
+              <View style={styles.topRow}>
+                <View style={styles.brand}>
+                  <ShelfLogo size={22} color={theme.text} />
+                  <ThemedText type="smallBold" style={styles.brandText}>
+                    Shelf
+                  </ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary" style={styles.brandTextMuted}>
+                    Nons
+                  </ThemedText>
+                </View>
+                <ExpandableSearch />
+              </View>
 
               <ThemedText type="smallBold" themeColor="textSecondary" style={styles.sectionLabel}>
                 Friends activity
@@ -198,19 +193,22 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.two,
     gap: Spacing.three,
   },
-  title: {
-    marginBottom: Spacing.one,
+  topRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  searchBar: {
+  brand: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two,
-    borderRadius: Spacing.three,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
   },
-  searchPlaceholderText: {
+  brandText: {
+    fontSize: 17,
+  },
+  brandTextMuted: {
     fontSize: 14,
+    marginLeft: -Spacing.one,
   },
   sectionLabel: {
     textTransform: 'uppercase',

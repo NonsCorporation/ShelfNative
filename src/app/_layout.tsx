@@ -27,7 +27,10 @@ function RootNavigator() {
       <Stack.Protected guard={isAuthenticated}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="media/[id]" />
-        <Stack.Screen name="search" />
+        <Stack.Screen
+          name="search"
+          options={{ presentation: 'modal', animation: 'slide_from_right', animationDuration: 100 }}
+        />
         <Stack.Screen name="list/[id]" />
       </Stack.Protected>
       <Stack.Protected guard={!isAuthenticated}>
