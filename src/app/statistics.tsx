@@ -1,17 +1,20 @@
+import { Image } from 'expo-image';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Pressable } from 'react-native';
 
+import { RecapStories } from '@/components/recap-stories';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { useAuth } from '@/contexts/auth-context';
 import { useTheme } from '@/hooks/use-theme';
 import { libraryFetch } from '@/lib/api';
-import { MediaType, NONS_PRIMARY, TYPE_SYMBOL } from '@/lib/media';
+import { MediaType, NONS_PRIMARY } from '@/lib/media';
+import { buildRecap, fmtDuration, Period, RecapMediaItem } from '@/lib/recap';
 
 const BACK_ICON = { ios: 'chevron.left' as const, android: 'arrow_back' as const, web: 'arrow_back' as const };
 const CHEVRON_LEFT_ICON = { ios: 'chevron.left' as const, android: 'chevron_left' as const, web: 'chevron_left' as const };
@@ -24,6 +27,11 @@ const STAR_ICON = { ios: 'star.fill' as const, android: 'star_rate' as const, we
 const LIBRARY_ICON = { ios: 'books.vertical' as const, android: 'auto_stories' as const, web: 'auto_stories' as const };
 const HEART_ICON = { ios: 'heart.fill' as const, android: 'favorite' as const, web: 'favorite' as const };
 const CHAT_ICON = { ios: 'bubble.left' as const, android: 'chat_bubble_outline' as const, web: 'chat_bubble_outline' as const };
+const TIME_ICON = { ios: 'clock' as const, android: 'schedule' as const, web: 'schedule' as const };
+const SPARKLES_ICON = { ios: 'sparkles' as const, android: 'auto_awesome' as const, web: 'auto_awesome' as const };
+const PERSON_ICON = { ios: 'person' as const, android: 'person' as const, web: 'person' as const };
+const CHECKBOX_ON_ICON = { ios: 'checkmark.square.fill' as const, android: 'check_box' as const, web: 'check_box' as const };
+const CHECKBOX_OFF_ICON = { ios: 'square' as const, android: 'check_box_outline_blank' as const, web: 'check_box_outline_blank' as const };
 
 // Per-type accent, matching nons-library's Statistics.tsx (book amber, film
 // indigo, series teal) — deliberately not the shelf-status STATUS_COLOR palette.
@@ -31,6 +39,9 @@ const TYPE_COLOR: Record<MediaType, string> = { book: '#e0a458', movie: '#7c8cff
 
 type ShelfStatus = 'wishlist' | 'active' | 'done' | 'dnf';
 type Axis = 'all' | MediaType;
+// Recap period selection: single month, span of months, whole year, or any range.
+type PMode = 'month' | 'months' | 'year' | 'custom';
+type YM = { y: number; m: number };
 
 interface Media {
   id: number;
@@ -41,6 +52,7 @@ interface Media {
   year?: number;
   cover_url?: string;
   pages?: number;
+  maker_uuid?: string;
 }
 
 interface Edition {
@@ -70,14 +82,11 @@ interface CalEvent {
   media?: { type: MediaType };
 }
 
-interface StatItem {
-  media_id: number;
-  type: MediaType;
+// Mirrors nons-library's MediaItem shape closely enough to feed both the
+// summary stats and buildRecap() from lib/recap.ts.
+interface LibraryItem extends RecapMediaItem {
   status: ShelfStatus;
   favorite: boolean;
-  rating?: number;
-  review?: string;
-  pages?: number;
 }
 
 // A smooth red -> green hue for a 1..10 rating, matching nons-library's starColor.
@@ -92,6 +101,8 @@ function starColor(r: number): string {
 export default function StatisticsScreen() {
   const router = useRouter();
   const theme = useTheme();
+  const { user } = useAuth();
+  const userName = [user?.firstName, user?.lastName].filter(Boolean).join(' ') || user?.username;
 
   const [shelf, setShelf] = useState<ShelfEntry[] | null>(null);
   const [favoriteIds, setFavoriteIds] = useState<Set<number>>(new Set());
@@ -101,6 +112,21 @@ export default function StatisticsScreen() {
   const [year, setYear] = useState(new Date().getFullYear());
   const [axis, setAxis] = useState<Axis>('all');
   const [ratingTypes, setRatingTypes] = useState<Set<MediaType>>(new Set(['book', 'movie', 'series']));
+
+  // Recap period: a single month, a span of months, a whole year, or any
+  // custom date range. Each resolves to a [from, to) unix window.
+  const now0 = new Date();
+  const [pmode, setPmode] = useState<PMode>('month');
+  const [pMonth, setPMonth] = useState<YM>({ y: now0.getFullYear(), m: now0.getMonth() });
+  const [pFrom, setPFrom] = useState<YM>({ y: now0.getFullYear(), m: 0 });
+  const [pTo, setPTo] = useState<YM>({ y: now0.getFullYear(), m: now0.getMonth() });
+  const [pYear, setPYear] = useState(now0.getFullYear());
+  const [cFrom, setCFrom] = useState(() => new Date(now0.getFullYear(), 0, 1).toISOString().slice(0, 10));
+  const [cTo, setCTo] = useState(() => now0.toISOString().slice(0, 10));
+  const [includeAuthor, setIncludeAuthor] = useState(true);
+  const [recapOpen, setRecapOpen] = useState(false);
+  const [recapType, setRecapType] = useState<Axis>('all');
+  const [topAuthorPhoto, setTopAuthorPhoto] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     (async () => {
@@ -126,18 +152,23 @@ export default function StatisticsScreen() {
     })();
   }, []);
 
-  const items: StatItem[] = useMemo(() => {
+  const items: LibraryItem[] = useMemo(() => {
     if (!shelf) return [];
     return shelf
       .filter((e): e is ShelfEntry & { media: Media } => !!e.media)
       .map((e) => ({
-        media_id: e.media_id,
+        id: e.media_id,
         type: e.media.type,
+        title: e.edition?.title || e.media.title,
+        author: e.media.type === 'book' ? e.media.author : e.media.director,
+        coverUrl: e.edition?.cover_url || e.media.cover_url,
+        makerUuid: e.media.maker_uuid,
         status: e.status,
         favorite: favoriteIds.has(e.media_id),
         rating: ratings.get(e.media_id)?.value,
         review: ratings.get(e.media_id)?.review,
         pages: e.edition?.pages || e.media.pages,
+        finishedAt: e.finished_at || undefined,
       }));
   }, [shelf, favoriteIds, ratings]);
 
@@ -175,6 +206,67 @@ export default function StatisticsScreen() {
       else next.add(k);
       return next;
     });
+
+  // Bounds (in calendar years) for the month/year pickers, from items that
+  // have ever been finished, plus the current year.
+  const yearsRange = useMemo(() => {
+    const ys = items.map((i) => (i.finishedAt ? new Date(i.finishedAt * 1000).getFullYear() : NaN)).filter((y) => !Number.isNaN(y));
+    const cur = new Date().getFullYear();
+    return { min: ys.length ? Math.min(...ys, cur) : cur - 5, max: cur };
+  }, [items]);
+
+  // Resolve the selected recap period to a { from, to (unix seconds), label } window.
+  const period: Period & { label: string } = useMemo(() => {
+    const startOf = (y: number, m: number) => Math.floor(new Date(y, m, 1).getTime() / 1000);
+    const mLabel = (y: number, m: number, opts: Intl.DateTimeFormatOptions) => new Date(y, m, 1).toLocaleString('en-US', opts);
+    if (pmode === 'months') {
+      let [a, b] = [pFrom, pTo];
+      if (a.y * 12 + a.m > b.y * 12 + b.m) [a, b] = [b, a];
+      return {
+        from: startOf(a.y, a.m),
+        to: startOf(b.y, b.m + 1),
+        label: `${mLabel(a.y, a.m, { month: 'short', year: 'numeric' })} – ${mLabel(b.y, b.m, { month: 'short', year: 'numeric' })}`,
+      };
+    }
+    if (pmode === 'year') return { from: startOf(pYear, 0), to: startOf(pYear + 1, 0), label: String(pYear) };
+    if (pmode === 'custom') {
+      const fromD = new Date(cFrom + 'T00:00:00');
+      const toD = new Date(cTo + 'T00:00:00');
+      const df: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' };
+      return {
+        from: Math.floor(fromD.getTime() / 1000),
+        to: Math.floor(toD.getTime() / 1000) + 86400,
+        label: `${fromD.toLocaleDateString('en-US', df)} – ${toD.toLocaleDateString('en-US', df)}`,
+      };
+    }
+    return { from: startOf(pMonth.y, pMonth.m), to: startOf(pMonth.y, pMonth.m + 1), label: mLabel(pMonth.y, pMonth.m, { month: 'long', year: 'numeric' }) };
+  }, [pmode, pMonth, pFrom, pTo, pYear, cFrom, cTo]);
+
+  const recapItems = useMemo(() => (recapType === 'all' ? items : items.filter((i) => i.type === recapType)), [items, recapType]);
+  const recap = useMemo(() => buildRecap(recapItems, period), [recapItems, period]);
+
+  const typeName = (a: Axis) => (a === 'book' ? 'Books' : a === 'movie' ? 'Movies' : a === 'series' ? 'Series' : 'All');
+  const recapLabel = recapType === 'all' ? period.label : `${period.label} · ${typeName(recapType)}`;
+
+  // Fetch the top author's photo whenever the recap's leading author changes.
+  const topAuthorUuid = recap.authors[0]?.makerUuid;
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setTopAuthorPhoto(undefined);
+    if (!topAuthorUuid) return;
+    let cancelled = false;
+    libraryFetch(`/api/people/${topAuthorUuid}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled) setTopAuthorPhoto(d?.person?.photo_url || undefined);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [topAuthorUuid]);
+
+  const monthYearLabel = (v: YM) => new Date(v.y, v.m, 1).toLocaleString('en-US', { month: 'short', year: 'numeric' });
 
   const finished = useMemo(() => events.filter((e) => e.type === 'finished' && e.media), [events]);
 
@@ -237,6 +329,13 @@ export default function StatisticsScreen() {
     { key: 'series', label: 'Series', icon: TV_ICON },
   ];
 
+  const modeTabs: { key: PMode; label: string }[] = [
+    { key: 'month', label: 'Month' },
+    { key: 'months', label: 'Months' },
+    { key: 'year', label: 'Year' },
+    { key: 'custom', label: 'Custom' },
+  ];
+
   const loading = shelf === null;
 
   return (
@@ -257,6 +356,192 @@ export default function StatisticsScreen() {
           </View>
         ) : (
           <ScrollView contentContainerStyle={[styles.scrollContent, { paddingBottom: BottomTabInset + Spacing.three }]}>
+            {/* Recap — pick any period, see a breakdown, generate story cards */}
+            <ThemedView type="backgroundElement" style={styles.section}>
+              <View style={styles.recapHeaderRow}>
+                <View>
+                  <ThemedText type="smallBold">Recap</ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {recapLabel}
+                  </ThemedText>
+                </View>
+                <Pressable
+                  onPress={() => setRecapOpen(true)}
+                  disabled={recap.counts.total === 0}
+                  style={[styles.recapCreateButton, recap.counts.total === 0 && { opacity: 0.4 }]}>
+                  <SymbolView name={SPARKLES_ICON} tintColor="#ffffff" size={14} />
+                  <Text style={styles.recapCreateButtonText}>Create story cards</Text>
+                </Pressable>
+              </View>
+
+              <View style={[styles.segmentGroup, { backgroundColor: theme.backgroundSelected }]}>
+                {modeTabs.map((o) => (
+                  <Pressable
+                    key={o.key}
+                    onPress={() => setPmode(o.key)}
+                    style={[styles.segmentButton, { flex: 1, alignItems: 'center' }, pmode === o.key && { backgroundColor: theme.backgroundElement }]}>
+                    <ThemedText type="small" style={{ fontWeight: pmode === o.key ? '700' : '500' }}>
+                      {o.label}
+                    </ThemedText>
+                  </Pressable>
+                ))}
+              </View>
+
+              <View style={styles.controlsRow}>
+                {pmode === 'month' && (
+                  <MonthStepper
+                    value={pMonth}
+                    onChange={setPMonth}
+                    label={monthYearLabel(pMonth)}
+                    borderColor={theme.backgroundSelected}
+                    iconColor={theme.textSecondary}
+                    textColor={theme.text}
+                  />
+                )}
+                {pmode === 'months' && (
+                  <>
+                    <MonthStepper value={pFrom} onChange={setPFrom} label={monthYearLabel(pFrom)} borderColor={theme.backgroundSelected} iconColor={theme.textSecondary} textColor={theme.text} />
+                    <ThemedText themeColor="textSecondary">–</ThemedText>
+                    <MonthStepper value={pTo} onChange={setPTo} label={monthYearLabel(pTo)} borderColor={theme.backgroundSelected} iconColor={theme.textSecondary} textColor={theme.text} />
+                  </>
+                )}
+                {pmode === 'year' && (
+                  <View style={[styles.yearNav, { borderColor: theme.backgroundSelected }]}>
+                    <Pressable onPress={() => setPYear((y) => Math.max(yearsRange.min, y - 1))} disabled={pYear <= yearsRange.min} hitSlop={8}>
+                      <SymbolView name={CHEVRON_LEFT_ICON} tintColor={pYear <= yearsRange.min ? theme.backgroundSelected : theme.textSecondary} size={16} />
+                    </Pressable>
+                    <ThemedText type="smallBold" style={styles.yearText}>
+                      {pYear}
+                    </ThemedText>
+                    <Pressable onPress={() => setPYear((y) => Math.min(yearsRange.max, y + 1))} disabled={pYear >= yearsRange.max} hitSlop={8}>
+                      <SymbolView name={CHEVRON_RIGHT_ICON} tintColor={pYear >= yearsRange.max ? theme.backgroundSelected : theme.textSecondary} size={16} />
+                    </Pressable>
+                  </View>
+                )}
+                {pmode === 'custom' && (
+                  <>
+                    <TextInput
+                      value={cFrom}
+                      onChangeText={setCFrom}
+                      placeholder="YYYY-MM-DD"
+                      placeholderTextColor={theme.textSecondary}
+                      style={[styles.dateInput, { borderColor: theme.backgroundSelected, color: theme.text }]}
+                    />
+                    <ThemedText themeColor="textSecondary">–</ThemedText>
+                    <TextInput
+                      value={cTo}
+                      onChangeText={setCTo}
+                      placeholder="YYYY-MM-DD"
+                      placeholderTextColor={theme.textSecondary}
+                      style={[styles.dateInput, { borderColor: theme.backgroundSelected, color: theme.text }]}
+                    />
+                  </>
+                )}
+
+                <View style={[styles.segmentGroup, { backgroundColor: theme.backgroundSelected, marginLeft: 'auto' }]}>
+                  {axisOptions.map((o) => (
+                    <Pressable
+                      key={o.key}
+                      onPress={() => setRecapType(o.key)}
+                      style={[
+                        styles.segmentButton,
+                        recapType === o.key && (o.key === 'all' ? { backgroundColor: theme.backgroundElement } : { backgroundColor: TYPE_COLOR[o.key as MediaType] }),
+                      ]}>
+                      <Text style={{ fontSize: 12, fontWeight: recapType === o.key ? '700' : '500', color: recapType === o.key && o.key !== 'all' ? '#ffffff' : theme.text }}>
+                        {o.label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+
+              {recap.counts.total === 0 ? (
+                <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
+                  Nothing finished in this period.
+                </ThemedText>
+              ) : (
+                <View style={{ gap: Spacing.three }}>
+                  <View style={styles.cardsGrid}>
+                    <PeriodStat icon={CHECK_ICON} value={recap.counts.total} label="Finished" color={theme.text} background={theme.backgroundSelected} />
+                    {recapType === 'all' && recap.counts.books > 0 && (
+                      <PeriodStat icon={BOOK_ICON} value={recap.counts.books} label="Books" color={TYPE_COLOR.book} background={theme.backgroundSelected} />
+                    )}
+                    {recapType === 'all' && recap.counts.movies > 0 && (
+                      <PeriodStat icon={FILM_ICON} value={recap.counts.movies} label="Movies" color={TYPE_COLOR.movie} background={theme.backgroundSelected} />
+                    )}
+                    {recapType === 'all' && recap.counts.series > 0 && (
+                      <PeriodStat icon={TV_ICON} value={recap.counts.series} label="Series" color={TYPE_COLOR.series} background={theme.backgroundSelected} />
+                    )}
+                    {(recapType === 'all' || recapType === 'book') && recap.pages > 0 && (
+                      <PeriodStat icon={LIBRARY_ICON} value={recap.pages.toLocaleString('en-US')} label="Pages" color="#c2557a" background={theme.backgroundSelected} />
+                    )}
+                    {recap.minutes > 0 && (
+                      <PeriodStat icon={TIME_ICON} value={fmtDuration(recap.minutes)} label="Time spent" color="#4fd1c5" background={theme.backgroundSelected} />
+                    )}
+                  </View>
+
+                  <Pressable onPress={() => setIncludeAuthor((v) => !v)} style={styles.includeAuthorRow} hitSlop={6}>
+                    <SymbolView name={includeAuthor ? CHECKBOX_ON_ICON : CHECKBOX_OFF_ICON} tintColor={includeAuthor ? NONS_PRIMARY : theme.textSecondary} size={16} />
+                    <ThemedText type="small" themeColor="textSecondary">
+                      Show most-read author
+                    </ThemedText>
+                  </Pressable>
+
+                  {includeAuthor && recap.authors.length > 0 && (
+                    <View style={[styles.authorBox, { backgroundColor: theme.backgroundSelected }]}>
+                      <ThemedText type="small" themeColor="textSecondary" style={styles.authorBoxLabel}>
+                        MOST-READ AUTHOR
+                      </ThemedText>
+                      <View style={styles.authorRow}>
+                        <View style={[styles.authorPhoto, { backgroundColor: theme.background }]}>
+                          {topAuthorPhoto ? (
+                            <Image source={{ uri: topAuthorPhoto }} style={StyleSheet.absoluteFill} contentFit="cover" />
+                          ) : (
+                            <SymbolView name={PERSON_ICON} tintColor={theme.textSecondary} size={18} />
+                          )}
+                        </View>
+                        <View>
+                          <ThemedText type="smallBold">{recap.authors[0].name}</ThemedText>
+                          <ThemedText type="small" themeColor="textSecondary">
+                            {recap.authors[0].count} finished
+                          </ThemedText>
+                        </View>
+                      </View>
+                    </View>
+                  )}
+
+                  <View>
+                    <ThemedText type="small" themeColor="textSecondary" style={styles.shelfBarLabel}>
+                      WHAT YOU FINISHED
+                    </ThemedText>
+                    <View style={[styles.finishedList, { borderColor: theme.backgroundSelected }]}>
+                      {recap.items.map((i, idx) => (
+                        <View
+                          key={i.id}
+                          style={[styles.finishedRow, idx > 0 && { borderTopWidth: 1, borderTopColor: theme.backgroundSelected }]}>
+                          <View style={[styles.finishedCover, { backgroundColor: theme.backgroundSelected }]}>
+                            {i.coverUrl && <Image source={{ uri: i.coverUrl }} style={StyleSheet.absoluteFill} contentFit="cover" />}
+                          </View>
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <ThemedText type="small" numberOfLines={1}>
+                              {i.title}
+                            </ThemedText>
+                            <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                              {i.author}
+                            </ThemedText>
+                          </View>
+                          {typeof i.rating === 'number' && i.rating > 0 && <FiveStars rating={i.rating} background={theme.backgroundSelected} />}
+                          <Text style={[styles.finishedDate, { color: theme.textSecondary }]}>
+                            {i.finishedAt ? new Date(i.finishedAt * 1000).toLocaleDateString('en-US', { day: 'numeric', month: 'short' }) : ''}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                </View>
+              )}
+            </ThemedView>
+
             {/* Summary cards */}
             <View style={styles.cardsGrid}>
               {cards.map((c) => (
@@ -393,7 +678,116 @@ export default function StatisticsScreen() {
           </ScrollView>
         )}
       </SafeAreaView>
+
+      <RecapStories open={recapOpen} onClose={() => setRecapOpen(false)} recap={recap} label={recapLabel} userName={userName} authorPhotoUrl={topAuthorPhoto} />
     </ThemedView>
+  );
+}
+
+function MonthStepper({
+  value,
+  onChange,
+  label,
+  borderColor,
+  iconColor,
+  textColor,
+}: {
+  value: YM;
+  onChange: (v: YM) => void;
+  label: string;
+  borderColor: string;
+  iconColor: string;
+  textColor: string;
+}) {
+  const step = (delta: number) => {
+    const total = value.y * 12 + value.m + delta;
+    onChange({ y: Math.floor(total / 12), m: ((total % 12) + 12) % 12 });
+  };
+  return (
+    <View style={[monthStepperStyles.wrap, { borderColor }]}>
+      <Pressable onPress={() => step(-1)} hitSlop={8}>
+        <SymbolView name={CHEVRON_LEFT_ICON} tintColor={iconColor} size={14} />
+      </Pressable>
+      <Text style={[monthStepperStyles.label, { color: textColor }]}>{label}</Text>
+      <Pressable onPress={() => step(1)} hitSlop={8}>
+        <SymbolView name={CHEVRON_RIGHT_ICON} tintColor={iconColor} size={14} />
+      </Pressable>
+    </View>
+  );
+}
+
+const monthStepperStyles = StyleSheet.create({
+  wrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    borderWidth: 1,
+    borderRadius: Spacing.three,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.one,
+  },
+  label: {
+    fontSize: 13,
+    fontWeight: '700',
+    minWidth: 84,
+    textAlign: 'center',
+  },
+});
+
+function PeriodStat({
+  icon,
+  value,
+  label,
+  color,
+  background,
+}: {
+  icon: SymbolViewProps['name'];
+  value: string | number;
+  label: string;
+  color: string;
+  background: string;
+}) {
+  return (
+    <View style={[periodStatStyles.tile, { backgroundColor: background }]}>
+      <SymbolView name={icon} tintColor={color} size={16} />
+      <Text style={[periodStatStyles.value, { color }]}>{value}</Text>
+      <Text style={periodStatStyles.label}>{label}</Text>
+    </View>
+  );
+}
+
+const periodStatStyles = StyleSheet.create({
+  tile: {
+    flexBasis: '31%',
+    borderRadius: Spacing.two,
+    padding: Spacing.two,
+    gap: 4,
+  },
+  value: {
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  label: {
+    fontSize: 10,
+    color: '#9b9b9b',
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
+  },
+});
+
+// Five-star (half-step) rating, used in the recap's "what you finished" list.
+function FiveStars({ rating, background }: { rating: number; background: string }) {
+  return (
+    <View style={{ flexDirection: 'row', gap: 1 }}>
+      {Array.from({ length: 5 }).map((_, i) => {
+        const v = (i + 1) * 2;
+        const filled = rating >= v;
+        const half = rating === v - 1;
+        return (
+          <SymbolView key={i} name={STAR_ICON} tintColor={filled || half ? '#f5a623' : background} size={11} style={half ? { opacity: 0.5 } : undefined} />
+        );
+      })}
+    </View>
   );
 }
 
@@ -734,6 +1128,83 @@ const styles = StyleSheet.create({
   },
   monthlyFooter: {
     marginTop: -Spacing.one,
+  },
+  recapHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+  },
+  recapCreateButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: NONS_PRIMARY,
+    borderRadius: Spacing.three,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+  },
+  recapCreateButtonText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  dateInput: {
+    borderWidth: 1,
+    borderRadius: Spacing.two,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.one + 2,
+    fontSize: 12,
+    minWidth: 96,
+  },
+  includeAuthorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+  },
+  authorBox: {
+    borderRadius: Spacing.two,
+    padding: Spacing.three,
+  },
+  authorBoxLabel: {
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: Spacing.two,
+  },
+  authorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  authorPhoto: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  finishedList: {
+    borderWidth: 1,
+    borderRadius: Spacing.two,
+    overflow: 'hidden',
+  },
+  finishedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    padding: Spacing.two,
+  },
+  finishedCover: {
+    width: 30,
+    height: 44,
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  finishedDate: {
+    fontSize: 11,
+    width: 48,
+    textAlign: 'right',
   },
   ratingTypeRow: {
     flexDirection: 'row',
