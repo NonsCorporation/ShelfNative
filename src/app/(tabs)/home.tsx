@@ -1,33 +1,88 @@
-import { SymbolView } from 'expo-symbols';
+import { Image } from 'expo-image';
+import { Link } from 'expo-router';
+import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  FlatList,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActivityCard, type FriendInfo } from '@/components/activity-card';
 import { ExpandableSearch } from '@/components/expandable-search';
 import { ShelfLogo } from '@/components/shelf-logo';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { Spacing, MaxContentWidth } from '@/constants/theme';
 import { useAuth } from '@/contexts/auth-context';
+import { FEED_BLOCKS, FeedBlock, usePreferences } from '@/contexts/preferences-context';
 import { useTheme } from '@/hooks/use-theme';
 import { libraryFetch, nonsFetch } from '@/lib/api';
 import type { ActivityEvent } from '@/lib/activity';
-import type { ShelfStatus } from '@/lib/media';
+import { creatorLine, MediaType, NONS_PRIMARY, ShelfStatus, STATUS_COLOR } from '@/lib/media';
+import { Challenge, challengeService, challengeYear, isYearlyReadingGoal } from '@/services/challengeService';
 
 const PEOPLE_ICON = { ios: 'person.2' as const, android: 'people_outline' as const, web: 'people_outline' as const };
+const SETTINGS_ICON = { ios: 'gearshape' as const, android: 'settings' as const, web: 'settings' as const };
+const CLOSE_ICON = { ios: 'xmark' as const, android: 'close' as const, web: 'close' as const };
+const RIBBON_ICON = { ios: 'rosette' as const, android: 'military_tech' as const, web: 'military_tech' as const };
+const TIME_ICON = { ios: 'clock' as const, android: 'schedule' as const, web: 'schedule' as const };
+const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 'check' as const };
+const ARROW_RIGHT_ICON = { ios: 'arrow.right' as const, android: 'arrow_forward' as const, web: 'arrow_forward' as const };
 
 const PAGE_SIZE = 20;
 
+// Mirrors nons-library-server's media_model.Media JSON — only the fields the
+// shelf/trending widgets below actually render.
+interface Media {
+  id: number;
+  type: MediaType;
+  title: string;
+  author?: string;
+  director?: string;
+  year?: number;
+  cover_url?: string;
+  pages?: number;
+}
+
+interface ShelfItem {
+  media_id: number;
+  status: ShelfStatus;
+  finished_at: number;
+  media: Media;
+  edition?: { cover_url?: string; title?: string; pages?: number };
+}
+
+const FEED_BLOCK_LABEL: Record<FeedBlock, string> = {
+  progress: 'In progress',
+  challenge: 'Reading challenge',
+  stats: 'Your stats',
+  trending: 'Talked about',
+};
+
 // Mirrors nons-library's Feed.tsx home page — a search box up top (pushes to
 // the dedicated /search screen, same catalog-search-with-external-auto-import
-// flow as web's Search.tsx) + a "Friends activity" feed built from
+// flow as web's Search.tsx), a horizontal row of feed widgets (In progress /
+// Reading challenge / Your stats / Talked about — same four blocks as web's
+// InProgressSection, individually toggleable via PreferencesProvider, same
+// 'nons_feed_blocks' persistence key just backed by AsyncStorage instead of
+// localStorage), then the "Friends activity" feed built from
 // activityService.getFriendsActivity(): the caller's friends (from
 // nons-server, not nons-library-server) plus themselves, passed as
-// /api/activity's user_ids. No "currently reading" rail yet, just the feed.
+// /api/activity's user_ids.
 export default function HomeScreen() {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const { user } = useAuth();
+  const { feedBlocks, setFeedBlockVisible } = usePreferences();
   const [friends, setFriends] = useState<Map<number, FriendInfo>>(new Map());
   const [userIds, setUserIds] = useState<number[]>([]);
   const [items, setItems] = useState<ActivityEvent[] | null>(null);
@@ -37,6 +92,13 @@ export default function HomeScreen() {
   // The viewer's own shelf status per media_id — drives each card's "your
   // shelf" quick-glance button (mirrors nons-library's myItem/myStatus prop).
   const [myShelf, setMyShelf] = useState<Map<number, ShelfStatus>>(new Map());
+  const [shelfItems, setShelfItems] = useState<ShelfItem[]>([]);
+  const [progressMap, setProgressMap] = useState<Map<number, number>>(new Map());
+  const [challenge, setChallenge] = useState<Challenge | null>(null);
+  const [trending, setTrending] = useState<CatalogItem[]>([]);
+  const [showAllInProgress, setShowAllInProgress] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [joiningChallenge, setJoiningChallenge] = useState(false);
 
   const load = useCallback(async () => {
     if (!user?.id) return;
@@ -58,9 +120,11 @@ export default function HomeScreen() {
       setFriends(friendMap);
       setUserIds(ids);
 
-      const [activityRes, shelfRes] = await Promise.all([
+      const [activityRes, shelfRes, challenges, trendingRes] = await Promise.all([
         libraryFetch(`/api/activity?user_ids=${ids.join(',')}&limit=${PAGE_SIZE}&offset=0`),
         libraryFetch('/api/shelf'),
+        challengeService.listChallenges(),
+        libraryFetch('/api/discover/trending?limit=5'),
       ]);
       if (!activityRes.ok) throw new Error(`request failed (${activityRes.status})`);
       const activityData = await activityRes.json();
@@ -69,12 +133,21 @@ export default function HomeScreen() {
 
       if (shelfRes.ok) {
         const shelfData = await shelfRes.json();
+        const allItems: ShelfItem[] = shelfData.items ?? [];
+        setShelfItems(allItems);
         const shelfMap = new Map<number, ShelfStatus>();
-        for (const entry of shelfData.items ?? []) {
-          if (typeof entry.media_id === 'number') shelfMap.set(entry.media_id, entry.status);
-        }
+        for (const entry of allItems) shelfMap.set(entry.media_id, entry.status);
         setMyShelf(shelfMap);
       }
+
+      const currentYear = new Date().getUTCFullYear();
+      setChallenge(challenges.find((c) => isYearlyReadingGoal(c, currentYear)) ?? null);
+
+      if (trendingRes.ok) {
+        const trendingData = await trendingRes.json();
+        setTrending((trendingData.items ?? []).slice(0, 5));
+      }
+
       setError(null);
     } catch {
       setError("Couldn't load activity");
@@ -88,6 +161,47 @@ export default function HomeScreen() {
       await load();
     })();
   }, [load]);
+
+  // Real per-item progress % for the "In progress" widget — same page-count/
+  // episode-count enrichment as the library tab's list view, just condensed
+  // to a bare percentage instead of a "page X/Y" label.
+  useEffect(() => {
+    const active = shelfItems.filter((it) => it.status === 'active');
+    if (active.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      const results = await Promise.all(
+        active.map(async (it): Promise<[number, number]> => {
+          try {
+            if (it.media.type === 'book') {
+              const res = await libraryFetch(`/api/activity/progress?media_id=${it.media_id}`);
+              if (!res.ok) return [it.media_id, 0];
+              const data = await res.json();
+              const page = data.items?.[0]?.page ?? 0;
+              const total = it.edition?.pages ?? it.media.pages ?? 0;
+              return [it.media_id, page && total ? Math.min(100, Math.round((page / total) * 100)) : 0];
+            }
+            if (it.media.type === 'series') {
+              const res = await libraryFetch(`/api/media/${it.media_id}/episodes`);
+              if (!res.ok) return [it.media_id, 0];
+              const data = await res.json();
+              const watched = data.watched_count ?? 0;
+              const total = data.total ?? 0;
+              return [it.media_id, watched && total ? Math.min(100, Math.round((watched / total) * 100)) : 0];
+            }
+            return [it.media_id, 0];
+          } catch {
+            return [it.media_id, 0];
+          }
+        })
+      );
+      if (cancelled) return;
+      setProgressMap(new Map(results));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [shelfItems]);
 
   const loadMore = useCallback(async () => {
     if (loadingMore || !items || items.length >= total || userIds.length === 0) return;
@@ -104,6 +218,34 @@ export default function HomeScreen() {
       setLoadingMore(false);
     }
   }, [loadingMore, items, total, userIds]);
+
+  const handleJoinChallenge = useCallback(async () => {
+    if (!challenge) return;
+    setJoiningChallenge(true);
+    try {
+      const updated = await challengeService.joinChallenge(challenge.id);
+      setChallenge(updated);
+    } catch {
+      // best-effort
+    } finally {
+      setJoiningChallenge(false);
+    }
+  }, [challenge]);
+
+  const activeItems = shelfItems.filter((it) => it.status === 'active');
+  const finishedThisMonth = (() => {
+    const now = new Date();
+    return shelfItems.filter((it) => {
+      if (it.status !== 'done' || !it.finished_at) return false;
+      const d = new Date(it.finished_at * 1000);
+      return d.getUTCFullYear() === now.getUTCFullYear() && d.getUTCMonth() === now.getUTCMonth();
+    }).length;
+  })();
+  const activeFriendIds = new Set((items ?? []).map((e) => e.user_id).filter((id) => id !== Number(user?.id)));
+  const stats = { inProgress: activeItems.length, finishedThisMonth, activeFriends: activeFriendIds.size };
+
+  const anyWidgetVisible = FEED_BLOCKS.some((b) => feedBlocks[b]);
+  const cardWidth = Math.min(width, MaxContentWidth) * 0.82;
 
   return (
     <ThemedView style={styles.container}>
@@ -125,8 +267,116 @@ export default function HomeScreen() {
                     Nons
                   </ThemedText>
                 </View>
-                <ExpandableSearch />
+                <View style={styles.topRowActions}>
+                  <ExpandableSearch />
+                  <Pressable onPress={() => setSettingsOpen(true)} hitSlop={10} style={styles.settingsButton}>
+                    <SymbolView name={SETTINGS_ICON} tintColor={theme.textSecondary} size={18} />
+                  </Pressable>
+                </View>
               </View>
+
+              {anyWidgetVisible && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  snapToInterval={cardWidth + Spacing.three}
+                  decelerationRate="fast"
+                  contentContainerStyle={styles.widgetsRow}>
+                  {feedBlocks.progress && (
+                    <ThemedView type="backgroundElement" style={[styles.widgetCard, { width: cardWidth }]}>
+                      <View style={styles.widgetHeaderRow}>
+                        <View style={[styles.statusDot, { backgroundColor: STATUS_COLOR.active }]} />
+                        <ThemedText type="smallBold">In progress</ThemedText>
+                      </View>
+                      {activeItems.length === 0 ? (
+                        <ThemedText type="small" themeColor="textSecondary">
+                          Nothing in progress — start something from your library.
+                        </ThemedText>
+                      ) : (
+                        <>
+                          {(showAllInProgress ? activeItems : activeItems.slice(0, 3)).map((it) => (
+                            <InProgressRow key={it.media_id} item={it} pct={progressMap.get(it.media_id) ?? 0} />
+                          ))}
+                          {activeItems.length > 3 && (
+                            <Pressable onPress={() => setShowAllInProgress((v) => !v)}>
+                              <ThemedText type="small" themeColor="textSecondary" style={styles.showAllText}>
+                                {showAllInProgress ? 'Show less' : 'Show all'}
+                              </ThemedText>
+                            </Pressable>
+                          )}
+                        </>
+                      )}
+                    </ThemedView>
+                  )}
+
+                  {feedBlocks.challenge && (
+                    <ChallengeCard
+                      style={{ width: cardWidth }}
+                      challenge={challenge}
+                      busy={joiningChallenge}
+                      onJoin={handleJoinChallenge}
+                    />
+                  )}
+
+                  {feedBlocks.stats && (
+                    <ThemedView type="backgroundElement" style={[styles.widgetCard, { width: cardWidth }]}>
+                      <ThemedText type="smallBold" style={styles.widgetTitleSpacer}>
+                        Your stats
+                      </ThemedText>
+                      <StatRow icon={TIME_ICON} label="In progress" value={stats.inProgress} />
+                      <StatRow icon={CHECK_ICON} label="Finished this month" value={stats.finishedThisMonth} />
+                      <StatRow icon={PEOPLE_ICON} label="Friends active" value={stats.activeFriends} />
+                    </ThemedView>
+                  )}
+
+                  {feedBlocks.trending && trending.length > 0 && (
+                    <ThemedView type="backgroundElement" style={[styles.widgetCard, { width: cardWidth }]}>
+                      <ThemedText type="smallBold" style={styles.widgetTitleSpacer}>
+                        Talked about
+                      </ThemedText>
+                      <View style={styles.trendingRow}>
+                        <Link
+                          href={{ pathname: '/media/[id]', params: { id: String(trending[0].id) } }}
+                          asChild>
+                          <Pressable style={styles.trendingFeatured}>
+                            <View style={[styles.trendingFeaturedCoverWrap, { backgroundColor: theme.backgroundSelected }]}>
+                              <Image
+                                source={trending[0].cover_url ? { uri: trending[0].cover_url } : undefined}
+                                style={styles.trendingCover}
+                                contentFit="cover"
+                              />
+                            </View>
+                            <ThemedText type="small" numberOfLines={1} style={styles.trendingTitle}>
+                              {trending[0].title}
+                            </ThemedText>
+                          </Pressable>
+                        </Link>
+                        <View style={styles.trendingGrid}>
+                          {trending.slice(1, 5).map((it) => (
+                            <Link
+                              key={it.id}
+                              href={{ pathname: '/media/[id]', params: { id: String(it.id) } }}
+                              asChild>
+                              <Pressable style={styles.trendingGridItem}>
+                                <View style={[styles.trendingGridCoverWrap, { backgroundColor: theme.backgroundSelected }]}>
+                                  <Image
+                                    source={it.cover_url ? { uri: it.cover_url } : undefined}
+                                    style={styles.trendingCover}
+                                    contentFit="cover"
+                                  />
+                                </View>
+                                <ThemedText type="small" numberOfLines={1} style={styles.trendingGridTitle}>
+                                  {it.title}
+                                </ThemedText>
+                              </Pressable>
+                            </Link>
+                          ))}
+                        </View>
+                      </View>
+                    </ThemedView>
+                  )}
+                </ScrollView>
+              )}
 
               <ThemedText type="smallBold" themeColor="textSecondary" style={styles.sectionLabel}>
                 Friends activity
@@ -167,7 +417,173 @@ export default function HomeScreen() {
           }
         />
       </SafeAreaView>
+
+      {/* Feed layout settings — port of nons-library's FeedSettingsModal:
+          just the four block toggles, backed by PreferencesProvider. */}
+      <Modal visible={settingsOpen} transparent animationType="slide" onRequestClose={() => setSettingsOpen(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setSettingsOpen(false)} />
+        <View style={styles.sheetWrap} pointerEvents="box-none">
+          <ThemedView
+            type="backgroundElement"
+            style={[styles.sheet, { paddingBottom: insets.bottom + Spacing.three }]}>
+            <View style={[styles.sheetHandle, { backgroundColor: theme.backgroundSelected }]} />
+            <View style={styles.sheetHeaderRow}>
+              <View>
+                <ThemedText type="smallBold">Feed layout</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  Choose which widgets show up top.
+                </ThemedText>
+              </View>
+              <Pressable onPress={() => setSettingsOpen(false)} hitSlop={8}>
+                <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={18} />
+              </Pressable>
+            </View>
+            {FEED_BLOCKS.map((block) => (
+              <View key={block} style={styles.toggleRow}>
+                <ThemedText type="small">{FEED_BLOCK_LABEL[block]}</ThemedText>
+                <Switch
+                  value={feedBlocks[block]}
+                  onValueChange={(v) => setFeedBlockVisible(block, v)}
+                  trackColor={{ true: NONS_PRIMARY, false: theme.backgroundSelected }}
+                  thumbColor="#ffffff"
+                />
+              </View>
+            ))}
+          </ThemedView>
+        </View>
+      </Modal>
     </ThemedView>
+  );
+}
+
+// Mirrors nons-library-server's media_model.Media JSON returned by
+// /api/discover/trending — only the fields the "Talked about" widget renders.
+interface CatalogItem {
+  id: number;
+  type: MediaType;
+  title: string;
+  author?: string;
+  director?: string;
+  year?: number;
+  cover_url?: string;
+}
+
+function InProgressRow({ item, pct }: { item: ShelfItem; pct: number }) {
+  const theme = useTheme();
+  const coverUrl = item.edition?.cover_url || item.media.cover_url;
+  const title = item.edition?.title || item.media.title;
+  return (
+    <Link href={{ pathname: '/media/[id]', params: { id: String(item.media_id) } }} asChild>
+      <Pressable style={styles.inProgressRow}>
+        <View style={[styles.inProgressCoverWrap, { backgroundColor: theme.backgroundSelected }]}>
+          <Image source={coverUrl ? { uri: coverUrl } : undefined} style={styles.inProgressCover} contentFit="cover" />
+        </View>
+        <View style={styles.itemBody}>
+          <ThemedText type="small" numberOfLines={1}>
+            {title}
+          </ThemedText>
+          <View style={styles.inProgressMetaRow}>
+            {creatorLine(item.media) && (
+              <ThemedText type="small" themeColor="textSecondary" numberOfLines={1} style={styles.inProgressCreator}>
+                {creatorLine(item.media)}
+              </ThemedText>
+            )}
+            {pct > 0 && <Text style={[styles.pctText, { color: NONS_PRIMARY }]}>{pct}%</Text>}
+          </View>
+          {pct > 0 && (
+            <View style={[styles.progressTrack, { backgroundColor: theme.backgroundSelected }]}>
+              <View style={[styles.progressFill, { width: `${pct}%` }]} />
+            </View>
+          )}
+        </View>
+      </Pressable>
+    </Link>
+  );
+}
+
+function ChallengeCard({
+  challenge,
+  busy,
+  onJoin,
+  style,
+}: {
+  challenge: Challenge | null;
+  busy: boolean;
+  onJoin: () => void;
+  style: { width: number };
+}) {
+  const theme = useTheme();
+
+  if (!challenge) {
+    return (
+      <ThemedView type="backgroundElement" style={[styles.widgetCard, style]}>
+        <View style={styles.widgetHeaderRow}>
+          <SymbolView name={RIBBON_ICON} tintColor={NONS_PRIMARY} size={15} />
+          <ThemedText type="smallBold">Reading challenge</ThemedText>
+        </View>
+        <ThemedText type="small" themeColor="textSecondary">
+          No reading challenge yet.
+        </ThemedText>
+      </ThemedView>
+    );
+  }
+
+  const target = challenge.target ?? 0;
+  const progress = challenge.progress ?? 0;
+  const hasGoal = challenge.joined && target > 0;
+  const pct = target > 0 ? Math.min(100, Math.round((progress / target) * 100)) : 0;
+  const done = (challenge.completed_at ?? 0) > 0;
+  const title = `${challengeYear(challenge)} Reading Challenge`;
+
+  return (
+    <ThemedView
+      type="backgroundElement"
+      style={[
+        styles.widgetCard,
+        style,
+        !hasGoal && { borderWidth: 1, borderStyle: 'dashed', borderColor: theme.backgroundSelected },
+      ]}>
+      <Pressable onPress={challenge.joined ? undefined : onJoin} disabled={challenge.joined || busy} style={styles.challengeRow}>
+        <View style={[styles.challengeIconWrap, { backgroundColor: `${NONS_PRIMARY}22` }]}>
+          <SymbolView name={RIBBON_ICON} tintColor={NONS_PRIMARY} size={18} />
+        </View>
+        <View style={styles.itemBody}>
+          <ThemedText type="smallBold" numberOfLines={1}>
+            {title}
+          </ThemedText>
+          {hasGoal ? (
+            <>
+              <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                {progress} / {target} {pct > 0 && <Text style={{ color: NONS_PRIMARY, fontWeight: '700' }}>{pct}%</Text>}
+              </ThemedText>
+              <View style={[styles.progressTrack, { backgroundColor: theme.backgroundSelected }]}>
+                <View style={[styles.progressFill, { width: `${pct}%` }]} />
+              </View>
+            </>
+          ) : (
+            <ThemedText type="small" themeColor="textSecondary">
+              {busy ? 'Joining…' : 'Tap to join'}
+            </ThemedText>
+          )}
+        </View>
+        {hasGoal && done && <SymbolView name={CHECK_ICON} tintColor={NONS_PRIMARY} size={16} />}
+        {!hasGoal && !busy && <SymbolView name={ARROW_RIGHT_ICON} tintColor={theme.textSecondary} size={14} />}
+      </Pressable>
+    </ThemedView>
+  );
+}
+
+function StatRow({ icon, label, value }: { icon: SymbolViewProps['name']; label: string; value: number }) {
+  return (
+    <View style={styles.statRow}>
+      <View style={[styles.statIconWrap, { backgroundColor: `${NONS_PRIMARY}22` }]}>
+        <SymbolView name={icon} tintColor={NONS_PRIMARY} size={13} />
+      </View>
+      <ThemedText type="small" themeColor="textSecondary" style={styles.statLabel}>
+        {label}
+      </ThemedText>
+      <ThemedText type="smallBold">{value}</ThemedText>
+    </View>
   );
 }
 
@@ -198,6 +614,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  topRowActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  settingsButton: {
+    padding: Spacing.one,
+  },
   brand: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -227,5 +651,174 @@ const styles = StyleSheet.create({
   loadMoreButton: {
     alignItems: 'center',
     paddingVertical: Spacing.three,
+  },
+  widgetsRow: {
+    gap: Spacing.three,
+    paddingRight: Spacing.three,
+  },
+  widgetCard: {
+    borderRadius: Spacing.three,
+    padding: Spacing.three,
+    gap: Spacing.two,
+  },
+  widgetHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+  },
+  widgetTitleSpacer: {
+    marginBottom: Spacing.half,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  showAllText: {
+    paddingTop: Spacing.one,
+  },
+  itemBody: {
+    flex: 1,
+    gap: 2,
+  },
+  inProgressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingVertical: Spacing.one,
+  },
+  inProgressCoverWrap: {
+    width: 36,
+    height: 52,
+    borderRadius: Spacing.one,
+    overflow: 'hidden',
+  },
+  inProgressCover: {
+    width: '100%',
+    height: '100%',
+  },
+  inProgressMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+  },
+  inProgressCreator: {
+    flexShrink: 1,
+  },
+  pctText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  progressTrack: {
+    height: 3,
+    borderRadius: 2,
+    overflow: 'hidden',
+    marginTop: 2,
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 2,
+    backgroundColor: NONS_PRIMARY,
+  },
+  challengeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  challengeIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: Spacing.two,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  statIconWrap: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statLabel: {
+    flex: 1,
+  },
+  trendingRow: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
+  trendingFeatured: {
+    flex: 1,
+  },
+  trendingFeaturedCoverWrap: {
+    width: '100%',
+    aspectRatio: 2 / 3,
+    borderRadius: Spacing.one,
+    overflow: 'hidden',
+  },
+  trendingTitle: {
+    marginTop: Spacing.one,
+  },
+  trendingGrid: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.one,
+  },
+  trendingGridItem: {
+    width: '48%',
+  },
+  trendingGridCoverWrap: {
+    width: '100%',
+    aspectRatio: 2 / 3,
+    borderRadius: Spacing.one,
+    overflow: 'hidden',
+  },
+  trendingGridTitle: {
+    marginTop: 2,
+    fontSize: 11,
+  },
+  trendingCover: {
+    width: '100%',
+    height: '100%',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+  },
+  sheetWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  sheet: {
+    borderTopLeftRadius: Spacing.four,
+    borderTopRightRadius: Spacing.four,
+    paddingTop: Spacing.two,
+    paddingHorizontal: Spacing.four,
+  },
+  sheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: Spacing.two,
+  },
+  sheetHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: Spacing.three,
+  },
+  toggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: Spacing.two,
   },
 });

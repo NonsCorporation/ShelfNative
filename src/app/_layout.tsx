@@ -6,6 +6,7 @@ import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { AuthProvider, useAuth } from '@/contexts/auth-context';
 import { CollectionProvider } from '@/contexts/collection-context';
 import { ListProvider } from '@/contexts/list-context';
+import { PreferencesProvider } from '@/contexts/preferences-context';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -46,11 +47,13 @@ export default function RootLayout() {
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <AnimatedSplashOverlay />
       <AuthProvider>
-        <CollectionProvider>
-          <ListProvider>
-            <RootNavigator />
-          </ListProvider>
-        </CollectionProvider>
+        <PreferencesProvider>
+          <CollectionProvider>
+            <ListProvider>
+              <RootNavigator />
+            </ListProvider>
+          </CollectionProvider>
+        </PreferencesProvider>
       </AuthProvider>
     </ThemeProvider>
   );
