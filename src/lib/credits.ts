@@ -1,9 +1,8 @@
 import { libraryFetch } from '@/lib/api';
 
 // Mirrors nons-library's credits types (src/lib/mediaMap.ts) — cast & crew
-// for a media item, each person carrying a stable uuid (used to link to
-// their /p/<uuid> page on web; shelf-native has no person-profile screen
-// yet, so these just render as plain chips here).
+// for a media item, each person carrying a stable uuid, used to link to
+// their /p/<uuid> page (see app/p/[uuid].tsx).
 export interface CreditPerson {
   uuid: string;
   name: string;

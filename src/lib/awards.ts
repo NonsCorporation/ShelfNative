@@ -37,3 +37,11 @@ export async function getMediaAwards(mediaId: string): Promise<AppliedAward[]> {
   const data = (await res.json()) as { awards?: AppliedAward[] };
   return data.awards ?? [];
 }
+
+/** A person's awards (their own wins/nominations, e.g. Best Actor). */
+export async function getPersonAwards(personUuid: string): Promise<AppliedAward[]> {
+  const res = await libraryFetch(`/api/people/${personUuid}/awards`);
+  if (!res.ok) return [];
+  const data = (await res.json()) as { awards?: AppliedAward[] };
+  return data.awards ?? [];
+}

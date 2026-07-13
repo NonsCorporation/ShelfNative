@@ -6,7 +6,7 @@ import AwardIcon from '@/components/award-icon';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { AppliedAward, AwardSubject, getMediaAwards } from '@/lib/awards';
+import { AppliedAward, AwardSubject, getMediaAwards, getPersonAwards } from '@/lib/awards';
 
 const GOLD = '#d2b781';
 
@@ -21,10 +21,9 @@ export default function AwardsSection({ subject, subjectId }: { subject: AwardSu
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    if (subject !== 'media') return;
     let cancelled = false;
     (async () => {
-      const rows = await getMediaAwards(subjectId);
+      const rows = subject === 'media' ? await getMediaAwards(subjectId) : await getPersonAwards(subjectId);
       if (!cancelled) {
         setAwards(rows);
         setLoaded(true);
@@ -79,7 +78,7 @@ export default function AwardsSection({ subject, subjectId }: { subject: AwardSu
               {secondary &&
                 (secondaryHref ? (
                   <Link href={secondaryHref} asChild>
-                    <Text style={[styles.meta, styles.secondaryLink]} numberOfLines={1}>
+                    <Text style={StyleSheet.flatten([styles.meta, styles.secondaryLink])} numberOfLines={1}>
                       {secondary}
                     </Text>
                   </Link>

@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -252,6 +252,11 @@ interface MediaDetail {
   title: string;
   author?: string;
   director?: string;
+  // Denormalized primary-maker pointer (nons-library-server's
+  // media_model.Media.MakerUUID) — set when a librarian has linked this
+  // book's author / film's director to a person record, letting the byline
+  // link to /p/<uuid> without a separate lookup.
+  maker_uuid?: string;
   year?: number;
   // The server has sent this as a comma-joined string, an array of plain
   // strings, or an array of {name}/{label}-shaped genre objects depending on
@@ -900,12 +905,22 @@ export default function MediaDetailScreen() {
                 <ThemedText type="title" style={styles.title}>
                   {displayTitle}
                 </ThemedText>
-                {creatorLine(media) && (
-                  <ThemedText themeColor="textSecondary" style={styles.byline}>
-                    {media.type === 'book' ? 'Written by ' : 'Directed by '}
-                    {media.type === 'book' ? media.author : media.director}
-                  </ThemedText>
-                )}
+                {creatorLine(media) &&
+                  (media.maker_uuid ? (
+                    <Link href={{ pathname: '/p/[uuid]', params: { uuid: media.maker_uuid } }} asChild>
+                      <Pressable>
+                        <ThemedText themeColor="textSecondary" style={[styles.byline, styles.bylineLink]}>
+                          {media.type === 'book' ? 'Written by ' : 'Directed by '}
+                          {media.type === 'book' ? media.author : media.director}
+                        </ThemedText>
+                      </Pressable>
+                    </Link>
+                  ) : (
+                    <ThemedText themeColor="textSecondary" style={styles.byline}>
+                      {media.type === 'book' ? 'Written by ' : 'Directed by '}
+                      {media.type === 'book' ? media.author : media.director}
+                    </ThemedText>
+                  ))}
 
                 {/* Status + collections — mirrors nons-library's ShelfStatusBar,
                     with the update-progress icon folded into the same pill
@@ -1821,6 +1836,9 @@ const styles = StyleSheet.create({
   byline: {
     fontSize: 14,
     marginTop: Spacing.one,
+  },
+  bylineLink: {
+    textDecorationLine: 'underline',
   },
   shelfButton: {
     flexDirection: 'row',

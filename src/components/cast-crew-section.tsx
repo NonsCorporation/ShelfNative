@@ -1,6 +1,7 @@
 import { Image } from 'expo-image';
+import { Link } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
@@ -10,23 +11,28 @@ import { CreditPerson, getMediaCredits, MediaCredits } from '@/lib/credits';
 
 // Mirrors nons-library's MediaOne.tsx Cast & crew section: a wrapping row of
 // pill chips (avatar/initial + name, cast chips also carry the character),
-// one row per role. No /p/<uuid> person-profile screen exists yet in
-// shelf-native, so chips are plain (non-navigable) here.
+// one row per role. Each chip links to /p/<uuid>, same as web.
 function PersonChip({ person, sub, theme }: { person: CreditPerson; sub?: string; theme: ReturnType<typeof useTheme> }) {
   return (
-    <View style={[styles.chip, { borderColor: theme.backgroundSelected, backgroundColor: theme.backgroundElement }]}>
-      {person.photo_url ? (
-        <Image source={{ uri: person.photo_url }} style={styles.avatar} contentFit="cover" />
-      ) : (
-        <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: colorFor(person.uuid) }]}>
-          <Text style={styles.avatarInitial}>{(person.name[0] ?? '?').toUpperCase()}</Text>
-        </View>
-      )}
-      <Text style={[styles.chipText, { color: theme.text }]} numberOfLines={1}>
-        {person.name}
-        {sub ? <Text style={{ color: theme.textSecondary }}> · {sub}</Text> : null}
-      </Text>
-    </View>
+    <Link href={{ pathname: '/p/[uuid]', params: { uuid: person.uuid } }} asChild>
+      <Pressable
+        style={StyleSheet.flatten([
+          styles.chip,
+          { borderColor: theme.backgroundSelected, backgroundColor: theme.backgroundElement },
+        ])}>
+        {person.photo_url ? (
+          <Image source={{ uri: person.photo_url }} style={styles.avatar} contentFit="cover" />
+        ) : (
+          <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: colorFor(person.uuid) }]}>
+            <Text style={styles.avatarInitial}>{(person.name[0] ?? '?').toUpperCase()}</Text>
+          </View>
+        )}
+        <Text style={[styles.chipText, { color: theme.text }]} numberOfLines={1}>
+          {person.name}
+          {sub ? <Text style={{ color: theme.textSecondary }}> · {sub}</Text> : null}
+        </Text>
+      </Pressable>
+    </Link>
   );
 }
 
