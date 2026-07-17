@@ -17,6 +17,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActivityCard, type FriendInfo } from '@/components/activity-card';
+import { ChallengeActivityCard } from '@/components/challenge-activity-card';
 import { ExpandableSearch } from '@/components/expandable-search';
 import { ShelfLogo } from '@/components/shelf-logo';
 import { ActivityCardSkeleton } from '@/components/skeleton';
@@ -397,22 +398,26 @@ export default function HomeScreen() {
               </ThemedText>
             </View>
           }
-          renderItem={({ item }) => (
-            <ActivityCard
-              event={item}
-              friend={friends.get(item.user_id)}
-              isMe={item.user_id === Number(user?.id)}
-              myAvatar={user?.avatar}
-              myStatus={item.media ? myShelf.get(item.media.id) : undefined}
-              onStatusChange={(mediaId, status) =>
-                setMyShelf((prev) => {
-                  const next = new Map(prev);
-                  next.set(mediaId, status);
-                  return next;
-                })
-              }
-            />
-          )}
+          renderItem={({ item }) =>
+            item.type === 'challenge_joined' ? (
+              <ChallengeActivityCard event={item} friend={friends.get(item.user_id)} isMe={item.user_id === Number(user?.id)} myAvatar={user?.avatar} />
+            ) : (
+              <ActivityCard
+                event={item}
+                friend={friends.get(item.user_id)}
+                isMe={item.user_id === Number(user?.id)}
+                myAvatar={user?.avatar}
+                myStatus={item.media ? myShelf.get(item.media.id) : undefined}
+                onStatusChange={(mediaId, status) =>
+                  setMyShelf((prev) => {
+                    const next = new Map(prev);
+                    next.set(mediaId, status);
+                    return next;
+                  })
+                }
+              />
+            )
+          }
           ListEmptyComponent={
             items === null ? (
               error ? (

@@ -7,6 +7,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Line, Polygon, Polyline, Stop } from 'react-native-svg';
 
 import { ActivityCard } from '@/components/activity-card';
+import { ChallengeActivityCard } from '@/components/challenge-activity-card';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -514,15 +515,25 @@ export function ProfileContent({ usernameOverride }: { usernameOverride?: string
           )
         ) : (
           <View>
-            {posts.map((p, i) => (
-              <ActivityCard
-                key={`${p.post_id}-${i}`}
-                event={p}
-                friend={{ username: profile.handle, name: profile.name, avatar: profile.avatar }}
-                isMe={isSelf}
-                myAvatar={isSelf ? profile.avatar : undefined}
-              />
-            ))}
+            {posts.map((p, i) =>
+              p.type === 'challenge_joined' ? (
+                <ChallengeActivityCard
+                  key={`${p.post_id}-${i}`}
+                  event={p}
+                  friend={{ username: profile.handle, name: profile.name, avatar: profile.avatar }}
+                  isMe={isSelf}
+                  myAvatar={isSelf ? profile.avatar : undefined}
+                />
+              ) : (
+                <ActivityCard
+                  key={`${p.post_id}-${i}`}
+                  event={p}
+                  friend={{ username: profile.handle, name: profile.name, avatar: profile.avatar }}
+                  isMe={isSelf}
+                  myAvatar={isSelf ? profile.avatar : undefined}
+                />
+              )
+            )}
             {posts.length < postsTotal && (
               <Pressable onPress={loadMorePosts} disabled={loadingMorePosts} style={styles.loadMoreButton}>
                 <ThemedText type="small" themeColor="textSecondary">
