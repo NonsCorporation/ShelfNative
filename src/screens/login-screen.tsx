@@ -1,22 +1,40 @@
+import { GlassView, isGlassEffectAPIAvailable } from 'expo-glass-effect';
 import { Image } from 'expo-image';
+import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { Tappable } from '@/components/tappable';
 import { Spacing } from '@/constants/theme';
 import { useAuth } from '@/contexts/auth-context';
-import { STATUS_COLOR } from '@/lib/media';
 
-// A handful of muted "book spine" rectangles floating behind the content —
-// reusing the shelf-status palette (STATUS_COLOR) so even this decoration
-// stays on-brand rather than being arbitrary colors. Static, not real covers:
-// this screen has no session yet, so no network calls belong here.
-const SPINES: { color: string; top: `${number}%`; left: `${number}%`; width: number; height: number; rotate: string }[] = [
-  { color: STATUS_COLOR.wishlist, top: '8%', left: '-6%', width: 46, height: 130, rotate: '-14deg' },
-  { color: STATUS_COLOR.active, top: '14%', left: '82%', width: 40, height: 110, rotate: '10deg' },
-  { color: STATUS_COLOR.done, top: '68%', left: '86%', width: 44, height: 120, rotate: '-8deg' },
-  { color: STATUS_COLOR.dnf, top: '74%', left: '-8%', width: 42, height: 100, rotate: '12deg' },
-  { color: STATUS_COLOR.active, top: '42%', left: '-10%', width: 36, height: 90, rotate: '6deg' },
+// See custom-tab-bar.tsx for the same guard: GlassView renders Apple's real
+// iOS 26 Liquid Glass material and needs this check before use, everywhere
+// else it falls back to a plain View on its own.
+const GLASS_AVAILABLE = isGlassEffectAPIAvailable();
+
+// System icons (SF Symbols on iOS, Material Symbols on Android/web — same
+// SymbolView used throughout the app) floating faintly behind the content,
+// a nod to shelf's two media types (books, film/series) instead of an
+// arbitrary pattern.
+const DECOR_ICON = {
+  book: { ios: 'book.closed.fill', android: 'menu_book', web: 'menu_book' },
+  film: { ios: 'film.fill', android: 'movie', web: 'movie' },
+} as const;
+
+const DECOR: { kind: keyof typeof DECOR_ICON; top: `${number}%`; left: `${number}%`; size: number; rotate: string; opacity: number }[] = [
+  { kind: 'book', top: '5%', left: '-4%', size: 64, rotate: '-16deg', opacity: 0.07 },
+  { kind: 'film', top: '9%', left: '80%', size: 52, rotate: '12deg', opacity: 0.06 },
+  { kind: 'book', top: '68%', left: '84%', size: 56, rotate: '-10deg', opacity: 0.065 },
+  { kind: 'film', top: '74%', left: '-6%', size: 48, rotate: '14deg', opacity: 0.055 },
+  { kind: 'book', top: '2%', left: '58%', size: 40, rotate: '9deg', opacity: 0.05 },
+  { kind: 'film', top: '30%', left: '90%', size: 36, rotate: '-8deg', opacity: 0.05 },
+  { kind: 'book', top: '88%', left: '52%', size: 44, rotate: '11deg', opacity: 0.06 },
+  { kind: 'book', top: '46%', left: '-8%', size: 50, rotate: '-12deg', opacity: 0.055 },
+  { kind: 'film', top: '55%', left: '68%', size: 34, rotate: '6deg', opacity: 0.045 },
+  { kind: 'book', top: '18%', left: '8%', size: 30, rotate: '-5deg', opacity: 0.04 },
 ];
 
 // shelf-native has no account system of its own — logging in here means
@@ -45,53 +63,74 @@ export function LoginScreen() {
 
   return (
     <View style={styles.page}>
-      {SPINES.map((s, i) => (
-        <View
+      {DECOR.map((d, i) => (
+        <Animated.View
           key={i}
+          entering={FadeIn.delay(i * 40).duration(600)}
           pointerEvents="none"
           style={[
-            styles.spine,
+            styles.decorItem,
             {
-              backgroundColor: s.color,
-              top: s.top,
-              left: s.left,
-              width: s.width,
-              height: s.height,
-              transform: [{ rotate: s.rotate }],
+              top: d.top,
+              left: d.left,
+              transform: [{ rotate: d.rotate }],
             },
-          ]}
-        />
+          ]}>
+          <SymbolView name={DECOR_ICON[d.kind]} size={d.size} tintColor={`rgba(245,245,245,${d.opacity})`} />
+        </Animated.View>
       ))}
 
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.content}>
-          <View style={styles.markBadge}>
-            <Image source={require('@/assets/images/shelf-mark.png')} style={styles.mark} contentFit="contain" />
-          </View>
+          <Animated.View entering={FadeInDown.duration(450)} style={styles.markWrap}>
+            {GLASS_AVAILABLE ? (
+              <GlassView glassEffectStyle="regular" style={styles.markBadge}>
+                <Image source={require('@/assets/images/shelf-mark.png')} style={styles.mark} contentFit="contain" />
+              </GlassView>
+            ) : (
+              <View style={[styles.markBadge, styles.markBadgeFallback]}>
+                <Image source={require('@/assets/images/shelf-mark.png')} style={styles.mark} contentFit="contain" />
+              </View>
+            )}
+          </Animated.View>
 
-          <Text style={styles.brand}>Shelf</Text>
-          <Text style={styles.brandSub}>:: Nons</Text>
-          <Text style={styles.tagline}>Track what you read and watch.</Text>
+          <Animated.View entering={FadeInDown.delay(80).duration(450)} style={styles.titleGroup}>
+            <View style={styles.brandRow}>
+              <Text style={styles.brand}>Shelf</Text>
+              <View style={styles.brandDivider} />
+              <Text style={styles.brandSub}>Nons</Text>
+            </View>
+            <Text style={styles.tagline}>Track what you read and watch.</Text>
+          </Animated.View>
 
           {error ? (
-            <View style={styles.errorBanner}>
+            <Animated.View entering={FadeInDown.duration(300)} style={styles.errorBanner}>
+              <SymbolView
+                name={{ ios: 'exclamationmark.triangle.fill', android: 'error', web: 'error' }}
+                size={14}
+                tintColor="#ff6b6b"
+              />
               <Text style={styles.errorText}>{error}</Text>
-            </View>
+            </Animated.View>
           ) : null}
 
-          <Pressable
-            onPress={handlePress}
-            disabled={submitting}
-            style={[styles.primaryButton, submitting && styles.buttonDisabled]}>
-            {submitting ? (
-              <ActivityIndicator color="#0d0d0e" />
-            ) : (
-              <>
-                <Image source={require('@/assets/images/nons-mark.png')} style={styles.buttonIcon} contentFit="contain" />
-                <Text style={styles.primaryButtonText}>Continue with Nons</Text>
-              </>
-            )}
-          </Pressable>
+          <Animated.View entering={FadeInDown.delay(160).duration(450)} style={styles.buttonWrap}>
+            <Tappable
+              onPress={handlePress}
+              disabled={submitting}
+              scaleTo={0.97}
+              style={[styles.primaryButton, submitting && styles.buttonDisabled]}>
+              {submitting ? (
+                <ActivityIndicator color="#0d0d0e" />
+              ) : (
+                <>
+                  <Image source={require('@/assets/images/nons-mark.png')} style={styles.buttonIcon} contentFit="contain" />
+                  <Text style={styles.primaryButtonText}>Continue with Nons</Text>
+                </>
+              )}
+            </Tappable>
+            <Text style={styles.disclaimer}>You'll sign in on nonsapp.com and come right back.</Text>
+          </Animated.View>
         </View>
       </SafeAreaView>
     </View>
@@ -104,10 +143,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#0d0d0e',
     overflow: 'hidden',
   },
-  spine: {
+  decorItem: {
     position: 'absolute',
-    borderRadius: Spacing.one,
-    opacity: 0.16,
   },
   safeArea: {
     flex: 1,
@@ -117,39 +154,82 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: Spacing.four,
-    gap: Spacing.two,
+    gap: Spacing.three,
+  },
+  markWrap: {
+    marginBottom: Spacing.one,
   },
   markBadge: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    width: 92,
+    height: 92,
+    borderRadius: 30,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: Spacing.two,
+    overflow: 'hidden',
+  },
+  markBadgeFallback: {
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.12)',
   },
   mark: {
-    width: 44,
-    height: 44,
+    width: 46,
+    height: 46,
+  },
+  titleGroup: {
+    alignItems: 'center',
+    gap: Spacing.one,
+  },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
   },
   brand: {
     color: '#f5f5f5',
-    fontSize: 34,
+    fontSize: 36,
     fontWeight: '700',
-    letterSpacing: 0.3,
+    letterSpacing: 0.2,
+  },
+  brandDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 22,
+    backgroundColor: 'rgba(255,255,255,0.2)',
   },
   brandSub: {
     color: '#9b9b9b',
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '500',
-    marginTop: -Spacing.one,
   },
   tagline: {
-    color: '#9b9b9b',
-    fontSize: 13,
-    marginTop: Spacing.two,
-    marginBottom: Spacing.three,
+    color: '#8a8a8a',
+    fontSize: 14,
+    marginTop: Spacing.one,
     textAlign: 'center',
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    width: '100%',
+    maxWidth: 320,
+    backgroundColor: 'rgba(255,107,107,0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,107,107,0.3)',
+    borderRadius: 12,
+    paddingVertical: Spacing.two + 4,
+    paddingHorizontal: Spacing.three,
+  },
+  errorText: {
+    flex: 1,
+    color: '#ff6b6b',
+    fontSize: 12,
+  },
+  buttonWrap: {
+    width: '100%',
+    alignItems: 'center',
+    marginTop: Spacing.two,
+    gap: Spacing.three,
   },
   primaryButton: {
     flexDirection: 'row',
@@ -159,8 +239,13 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 320,
     backgroundColor: '#f5f5f5',
-    borderRadius: 12,
+    borderRadius: 14,
     paddingVertical: Spacing.three,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.25,
+    shadowRadius: 16,
+    elevation: 6,
   },
   buttonDisabled: {
     opacity: 0.5,
@@ -174,18 +259,9 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
   },
-  errorBanner: {
-    width: '100%',
-    maxWidth: 320,
-    backgroundColor: 'rgba(255,107,107,0.1)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,107,107,0.3)',
-    borderRadius: 12,
-    padding: Spacing.two + 4,
-    marginBottom: Spacing.one,
-  },
-  errorText: {
-    color: '#ff6b6b',
-    fontSize: 12,
+  disclaimer: {
+    color: '#5f5f5f',
+    fontSize: 11,
+    textAlign: 'center',
   },
 });

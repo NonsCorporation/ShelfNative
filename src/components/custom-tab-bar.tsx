@@ -1,10 +1,16 @@
 import type { BottomTabBarProps } from 'expo-router/build/react-navigation/bottom-tabs/types';
 import { GlassView, isGlassEffectAPIAvailable } from 'expo-glass-effect';
+import { Image } from 'expo-image';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
+import { useEffect } from 'react';
 import { Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Spacing } from '@/constants/theme';
+import { useAuth } from '@/contexts/auth-context';
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 // GlassView renders Apple's real iOS 26 Liquid Glass material (UIVisualEffect
 // View) — falls back to a plain View everywhere else, per expo-glass-effect's
@@ -47,10 +53,54 @@ const TAB_ORDER: { name: string; label: string; icon: SymbolViewProps['name'] }[
   { name: 'user', label: 'Profile', icon: { ios: 'person.circle', android: 'account_circle', web: 'account_circle' } },
 ];
 
+// The selected tab's highlight pill grows in smoothly from slightly smaller
+// than full size, rather than just appearing — reads as the background
+// "expanding" into place on tab change instead of a flat instant swap.
+function TabButton({
+  focused,
+  onPress,
+  icon,
+  label,
+  colors,
+  avatar,
+}: {
+  focused: boolean;
+  onPress: () => void;
+  icon: SymbolViewProps['name'];
+  label: string;
+  colors: (typeof PILL_COLORS)['light'];
+  avatar?: string;
+}) {
+  const scale = useSharedValue(1);
+
+  useEffect(() => {
+    if (focused) {
+      scale.value = 0.85;
+      scale.value = withTiming(1, { duration: 160, easing: Easing.out(Easing.cubic) });
+    }
+  }, [focused, scale]);
+
+  const animatedStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+
+  return (
+    <AnimatedPressable
+      onPress={onPress}
+      style={[styles.tabButton, focused && { backgroundColor: colors.activeBg, borderColor: colors.activeBorder }, animatedStyle]}>
+      {avatar ? (
+        <Image source={{ uri: avatar }} style={styles.avatar} contentFit="cover" />
+      ) : (
+        <SymbolView name={icon} tintColor={focused ? colors.text : colors.textMuted} size={22} />
+      )}
+      <Text style={[styles.tabLabel, { color: focused ? colors.text : colors.textMuted }]}>{label}</Text>
+    </AnimatedPressable>
+  );
+}
+
 export function CustomTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const scheme = useColorScheme();
   const colors = PILL_COLORS[scheme === 'dark' ? 'dark' : 'light'];
+  const { user } = useAuth();
 
   const pillStyle = [styles.pill, { backgroundColor: colors.bg, borderColor: colors.border }];
   const tabs = (
@@ -71,16 +121,15 @@ export function CustomTabBar({ state, descriptors, navigation }: BottomTabBarPro
         }
 
         return (
-          <Pressable
+          <TabButton
             key={route.key}
+            focused={focused}
             onPress={onPress}
-            style={[
-              styles.tabButton,
-              focused && { backgroundColor: colors.activeBg, borderColor: colors.activeBorder },
-            ]}>
-            <SymbolView name={tab.icon} tintColor={focused ? colors.text : colors.textMuted} size={22} />
-            <Text style={[styles.tabLabel, { color: focused ? colors.text : colors.textMuted }]}>{label}</Text>
-          </Pressable>
+            icon={tab.icon}
+            label={label}
+            colors={colors}
+            avatar={tab.name === 'user' ? user?.avatar : undefined}
+          />
         );
       })}
     </>
@@ -139,5 +188,10 @@ const styles = StyleSheet.create({
   tabLabel: {
     fontSize: 10,
     fontWeight: '500',
+  },
+  avatar: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
   },
 });

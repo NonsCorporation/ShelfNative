@@ -5,6 +5,14 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
+// expo-haptics needs the native module linked (a dev-client/production build,
+// not Expo Go, and a fresh native build after it's added) — on setups where
+// it isn't, impactAsync rejects. Feedback is a nice-to-have, so swallow that
+// rather than letting an unhandled rejection surface as a crash log.
+function tick(style: Haptics.ImpactFeedbackStyle) {
+  Haptics.impactAsync(style).catch(() => {});
+}
+
 // A drop-in Pressable replacement (works as a Link `asChild` target too)
 // that adds press feedback: scales down and dims slightly while held,
 // springs back on release, and fires a light haptic tick on press — the
@@ -35,13 +43,13 @@ export const Tappable = forwardRef<View, PressableProps & { scaleTo?: number; ha
           rest.onPressOut?.(e);
         }}
         onPress={(e) => {
-          if (haptics) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          if (haptics) tick(Haptics.ImpactFeedbackStyle.Light);
           onPress?.(e);
         }}
         onLongPress={
           onLongPress &&
           ((e) => {
-            if (haptics) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            if (haptics) tick(Haptics.ImpactFeedbackStyle.Medium);
             onLongPress(e);
           })
         }

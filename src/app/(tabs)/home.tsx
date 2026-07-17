@@ -19,6 +19,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ActivityCard, type FriendInfo } from '@/components/activity-card';
 import { ExpandableSearch } from '@/components/expandable-search';
 import { ShelfLogo } from '@/components/shelf-logo';
+import { ActivityCardSkeleton } from '@/components/skeleton';
 import { Tappable } from '@/components/tappable';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -403,21 +404,36 @@ export default function HomeScreen() {
               isMe={item.user_id === Number(user?.id)}
               myAvatar={user?.avatar}
               myStatus={item.media ? myShelf.get(item.media.id) : undefined}
+              onStatusChange={(mediaId, status) =>
+                setMyShelf((prev) => {
+                  const next = new Map(prev);
+                  next.set(mediaId, status);
+                  return next;
+                })
+              }
             />
           )}
           ListEmptyComponent={
-            <View style={styles.centered}>
-              {items === null ? (
-                <ThemedText themeColor="textSecondary">{error ?? 'Loading…'}</ThemedText>
+            items === null ? (
+              error ? (
+                <View style={styles.centered}>
+                  <ThemedText themeColor="textSecondary">{error}</ThemedText>
+                </View>
               ) : (
-                <>
-                  <SymbolView name={PEOPLE_ICON} tintColor={theme.textSecondary} size={28} />
-                  <ThemedText themeColor="textSecondary" style={styles.emptyText}>
-                    Nothing yet — activity from you and your friends will show up here.
-                  </ThemedText>
-                </>
-              )}
-            </View>
+                <View>
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <ActivityCardSkeleton key={i} />
+                  ))}
+                </View>
+              )
+            ) : (
+              <View style={styles.centered}>
+                <SymbolView name={PEOPLE_ICON} tintColor={theme.textSecondary} size={28} />
+                <ThemedText themeColor="textSecondary" style={styles.emptyText}>
+                  Nothing yet — activity from you and your friends will show up here.
+                </ThemedText>
+              </View>
+            )
           }
           ListFooterComponent={
             items && items.length > 0 && items.length < total ? (

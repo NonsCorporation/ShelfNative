@@ -1,14 +1,18 @@
 import { Image } from 'expo-image';
 import { Link } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import FinishSheet from '@/components/finish-sheet';
+import { StarRow } from '@/components/star-row';
 import { Tappable } from '@/components/tappable';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { libraryFetch } from '@/lib/api';
 import { ACTIVITY_VERB, ActivityEvent, progressBadgeText, relativeTime } from '@/lib/activity';
 import { NONS_PRIMARY, shelfOptionLabel, ShelfStatus, STATUS_COLOR, TYPE_SYMBOL } from '@/lib/media';
 
@@ -17,8 +21,11 @@ const ADD_ICON = { ios: 'plus' as const, android: 'add' as const, web: 'add' as 
 const HEART_FILLED_ICON = { ios: 'heart.fill' as const, android: 'favorite' as const, web: 'favorite' as const };
 const HEART_OUTLINE_ICON = { ios: 'heart' as const, android: 'favorite_border' as const, web: 'favorite_border' as const };
 const COMMENT_ICON = { ios: 'bubble.left' as const, android: 'chat_bubble_outline' as const, web: 'chat_bubble_outline' as const };
+const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 'check' as const };
+const CLOSE_ICON = { ios: 'xmark' as const, android: 'close' as const, web: 'close' as const };
 
 const TYPE_LABEL: Record<'book' | 'movie' | 'series', string> = { book: 'Book', movie: 'Film', series: 'Series' };
+const STATUS_ORDER: ShelfStatus[] = ['wishlist', 'active', 'done', 'dnf'];
 
 export interface FriendInfo {
   username: string;
@@ -26,54 +33,12 @@ export interface FriendInfo {
   avatar: string;
 }
 
-// How full star `i` (0-indexed) should read for a 0-10 rating value, at
-// half-star steps — mirrors media/[id].tsx's starFraction().
-function starFraction(value: number, i: number): number {
-  const starValue = (i + 1) * 2;
-  if (value >= starValue) return 1;
-  if (value === starValue - 1) return 0.5;
-  return 0;
-}
-
-// A single star rendered as a plain "★" character with a color-clipped
-// overlay, rather than swapping between separate filled/half/outline glyphs
-// from expo-symbols. On Android, expo-symbols only exposes a font *weight*
-// axis for Material Symbols (no fill toggle), so "filled" vs "outline" star
-// codepoints can render visually identical there regardless of tintColor —
-// this sidesteps that entirely by using ordinary Text color, which always
-// applies reliably on every platform. Port of media/[id].tsx's StarCell
-// (kept as its own copy since that one isn't exported).
-function StarCell({ fraction, size, theme }: { fraction: number; size: number; theme: ReturnType<typeof useTheme> }) {
-  return (
-    <View style={{ width: size, height: size }}>
-      <Text style={[styles.starGlyph, { width: size, fontSize: size, lineHeight: size, color: theme.textSecondary }]}>★</Text>
-      {fraction > 0 && (
-        <View style={{ position: 'absolute', top: 0, left: 0, bottom: 0, width: size * fraction, overflow: 'hidden' }}>
-          <Text style={[styles.starGlyph, { width: size, fontSize: size, lineHeight: size, color: NONS_PRIMARY }]}>★</Text>
-        </View>
-      )}
-    </View>
-  );
-}
-
-function StarRow({ value }: { value: number }) {
-  const theme = useTheme();
-  return (
-    <View style={styles.starRow}>
-      {[0, 1, 2, 3, 4].map((i) => (
-        <StarCell key={i} fraction={starFraction(value, i)} size={14} theme={theme} />
-      ))}
-    </View>
-  );
-}
-
 // Ported from nons-library's ActivityCard.tsx — same header sentence, stars,
 // progress badge, review text, cover+details body (incl. a "your shelf"
-// quick-glance button), and a like/comment footer. Two intentional
-// simplifications: the shelf button navigates to the media page instead of
-// opening an inline status popover (that popover already lives there — see
-// media/[id].tsx), and comments have no thread UI yet (no API integration),
-// so that button is a placeholder. "Like" isn't persisted here either —
+// quick-glance button + inline status popover, mirroring media/[id].tsx's
+// status sheet minus collections), and a like/comment footer. One remaining
+// simplification: comments have no thread UI yet (no API integration), so
+// that button is a placeholder. "Like" isn't persisted here either —
 // nons-library's own liked state isn't wired to an API in this component.
 export function ActivityCard({
   event,
@@ -81,6 +46,7 @@ export function ActivityCard({
   isMe,
   myAvatar,
   myStatus,
+  onStatusChange,
 }: {
   event: ActivityEvent;
   friend?: FriendInfo;
@@ -89,9 +55,16 @@ export function ActivityCard({
    *  own activity would otherwise render with a blank avatar. */
   myAvatar?: string;
   myStatus?: ShelfStatus;
+  /** Notifies the caller after a successful status change, so it can update
+   *  whatever map it derived `myStatus` from (e.g. home.tsx's myShelf). */
+  onStatusChange?: (mediaId: number, status: ShelfStatus) => void;
 }) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const [liked, setLiked] = useState(false);
+  const [status, setStatus] = useState<ShelfStatus | undefined>(myStatus);
+  const [statusSheetOpen, setStatusSheetOpen] = useState(false);
+  const [finishSheetOpen, setFinishSheetOpen] = useState(false);
   const displayName = isMe ? 'You' : friend?.name || friend?.username || 'Someone';
   const avatarUrl = isMe ? myAvatar : friend?.avatar;
   const verb = ACTIVITY_VERB[event.type];
@@ -100,8 +73,31 @@ export function ActivityCard({
   const reviewed = event.type === 'reviewed' && !!event.note?.trim();
   const media = event.media;
   const byline = media ? (media.type === 'book' ? media.author : media.director) : null;
+  const displayStatus = status ?? myStatus;
+
+  // Mirrors media/[id].tsx's changeStatus — PUT the new status, optimistic
+  // local update, "done" defers to FinishSheet instead of applying directly.
+  const changeStatus = useCallback(
+    async (next: ShelfStatus) => {
+      if (!media) return;
+      setStatus(next);
+      setStatusSheetOpen(false);
+      onStatusChange?.(media.id, next);
+      try {
+        await libraryFetch(`/api/shelf/${media.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: next }),
+        });
+      } catch {
+        // best-effort — a refresh of this list will show the true state
+      }
+    },
+    [media, onStatusChange]
+  );
 
   return (
+    <>
     <ThemedView type="backgroundElement" style={styles.card}>
       {/* Header: avatar + "<Name> <verb> <Title>" + stars/progress + timestamp. */}
       <View style={styles.header}>
@@ -118,7 +114,7 @@ export function ActivityCard({
           </Text>
           {(rated || progressText) && (
             <View style={styles.metaRow}>
-              {rated && <StarRow value={event.value ?? 0} />}
+              {rated && <StarRow value={event.value ?? 0} size={14} />}
               {progressText && (
                 <View style={[styles.progressBadge, { backgroundColor: theme.backgroundSelected }]}>
                   <Text style={[styles.progressBadgeText, { color: theme.text }]}>{progressText}</Text>
@@ -173,21 +169,27 @@ export function ActivityCard({
               {media.year ? ` · ${media.year}` : ''}
             </ThemedText>
 
-            {/* "Your shelf" quick-glance — taps through to the real status
-                editor on the media page rather than an inline popover here. */}
-            <Link href={{ pathname: '/media/[id]', params: { id: String(media.id) } }} asChild>
-              <Tappable scaleTo={0.92} style={{ ...styles.shelfButton, borderColor: theme.backgroundSelected }}>
-                <SymbolView
-                  name={myStatus ? CHEVRON_DOWN_ICON : ADD_ICON}
-                  tintColor={theme.textSecondary}
-                  size={12}
-                />
-                <Text style={[styles.shelfButtonText, { color: theme.text }]} numberOfLines={1}>
-                  {myStatus ? shelfOptionLabel(myStatus, media.type === 'book') : 'Add to shelf'}
-                </Text>
-                {myStatus && <View style={[styles.shelfDot, { borderColor: STATUS_COLOR[myStatus] }]} />}
-              </Tappable>
-            </Link>
+            {/* "Your shelf" quick-glance — opens an inline status popover,
+                same as nons-library's ShelfStatusBar, instead of navigating
+                away to the media page. */}
+            <Tappable
+              scaleTo={0.92}
+              onPress={() => setStatusSheetOpen(true)}
+              style={{
+                ...styles.shelfButton,
+                borderColor: displayStatus ? STATUS_COLOR[displayStatus] : theme.backgroundSelected,
+              }}>
+              <SymbolView
+                name={displayStatus ? CHEVRON_DOWN_ICON : ADD_ICON}
+                tintColor={displayStatus ? STATUS_COLOR[displayStatus] : theme.textSecondary}
+                size={12}
+              />
+              <Text
+                style={[styles.shelfButtonText, { color: displayStatus ? STATUS_COLOR[displayStatus] : theme.text }]}
+                numberOfLines={1}>
+                {displayStatus ? shelfOptionLabel(displayStatus, media.type === 'book') : 'Add to shelf'}
+              </Text>
+            </Tappable>
 
             {media.description && (
               <ThemedText type="small" themeColor="textSecondary" style={styles.description} numberOfLines={3}>
@@ -210,6 +212,60 @@ export function ActivityCard({
         </Pressable>
       </View>
     </ThemedView>
+
+    {/* Status popover — same options as media/[id].tsx's status sheet
+        (minus collections, out of scope for a feed quick-glance). */}
+    {media && (
+      <Modal visible={statusSheetOpen} transparent animationType="slide" onRequestClose={() => setStatusSheetOpen(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setStatusSheetOpen(false)} />
+        <View style={styles.sheetWrap} pointerEvents="box-none">
+          <ThemedView type="backgroundElement" style={[styles.sheet, { paddingBottom: insets.bottom + Spacing.four }]}>
+            <View style={styles.sheetHeader}>
+              <ThemedText type="smallBold">Status</ThemedText>
+              <Pressable onPress={() => setStatusSheetOpen(false)} hitSlop={8}>
+                <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={18} />
+              </Pressable>
+            </View>
+            <View style={styles.statusOptionsRow}>
+              {STATUS_ORDER.map((s) => {
+                const color = STATUS_COLOR[s];
+                const isCurrent = displayStatus === s;
+                return (
+                  <Pressable
+                    key={s}
+                    onPress={() => {
+                      // "Done" doesn't apply immediately — it opens the
+                      // rating sheet first, same as media/[id].tsx.
+                      if (s === 'done') {
+                        setStatusSheetOpen(false);
+                        setFinishSheetOpen(true);
+                        return;
+                      }
+                      changeStatus(s);
+                    }}
+                    style={[styles.statusOption, { borderColor: color, backgroundColor: isCurrent ? `${color}26` : 'transparent' }]}>
+                    {isCurrent && <SymbolView name={CHECK_ICON} tintColor={color} size={12} />}
+                    <Text style={[styles.statusOptionText, { color }]}>{shelfOptionLabel(s, media.type === 'book')}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </ThemedView>
+        </View>
+      </Modal>
+    )}
+
+    <FinishSheet
+      visible={finishSheetOpen}
+      media={media ? { id: media.id, type: media.type, title: media.title, author: media.author, director: media.director, coverUrl: media.cover_url } : null}
+      onClose={() => setFinishSheetOpen(false)}
+      onFinished={() => {
+        setStatus('done');
+        if (media) onStatusChange?.(media.id, 'done');
+        setFinishSheetOpen(false);
+      }}
+    />
+    </>
   );
 }
 
@@ -242,14 +298,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two,
-  },
-  starRow: {
-    flexDirection: 'row',
-    gap: 1,
-  },
-  starGlyph: {
-    textAlign: 'center',
-    includeFontPadding: false,
   },
   progressBadge: {
     borderRadius: Spacing.four,
@@ -322,12 +370,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     flexShrink: 1,
   },
-  shelfDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    borderWidth: 1.5,
-  },
   description: {
     fontSize: 13,
     lineHeight: 18,
@@ -345,6 +387,47 @@ const styles = StyleSheet.create({
   },
   footerButtonText: {
     fontSize: 13,
+    fontWeight: '600',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+  },
+  sheetWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  sheet: {
+    borderTopLeftRadius: Spacing.four,
+    borderTopRightRadius: Spacing.four,
+    paddingTop: Spacing.three,
+    paddingHorizontal: Spacing.four,
+    paddingBottom: Spacing.four,
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: Spacing.three,
+  },
+  statusOptionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+  },
+  statusOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+    borderRadius: Spacing.four,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one + 2,
+  },
+  statusOptionText: {
+    fontSize: 12,
     fontWeight: '600',
   },
 });

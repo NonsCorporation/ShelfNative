@@ -344,9 +344,7 @@ export default function DiscoverScreen() {
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <View style={styles.headerRow}>
-          <ThemedText type="subtitle" style={styles.pageTitle}>
-            Discover
-          </ThemedText>
+        
         </View>
 
         <View style={styles.pageTabsRow}>

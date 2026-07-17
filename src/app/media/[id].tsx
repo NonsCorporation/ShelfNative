@@ -19,6 +19,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import AwardsSection from '@/components/awards-section';
 import CastCrewSection from '@/components/cast-crew-section';
 import FinishSheet from '@/components/finish-sheet';
+import { MediaDetailSkeleton, ReviewRowSkeleton, SkeletonBlock } from '@/components/skeleton';
+import { EditableStarRow, StarRow } from '@/components/star-row';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -60,58 +62,6 @@ const EMPTY_REVIEWS_PAGE: ReviewsPage = { items: [], total: 0, average: 0, count
 // object — normalizes to display text, trimmed.
 function genreLabel(g: string | { name?: string; label?: string }): string {
   return (typeof g === 'string' ? g : (g?.name ?? g?.label ?? '')).trim();
-}
-
-// How full star `i` (0-indexed) should read for a 0-10 rating value, at
-// half-star steps — same math as lib/activity.ts's starStates(), just
-// expressed as a 0/0.5/1 fill fraction instead of a named state.
-function starFraction(value: number, i: number): number {
-  const starValue = (i + 1) * 2;
-  if (value >= starValue) return 1;
-  if (value === starValue - 1) return 0.5;
-  return 0;
-}
-
-// A single star rendered as a plain "★" character with a color-clipped
-// overlay, rather than swapping between separate filled/half/outline glyphs
-// from expo-symbols. On Android, expo-symbols only exposes a font *weight*
-// axis for Material Symbols (no fill toggle), so "filled" vs "outline" star
-// codepoints can render visually identical there regardless of tintColor —
-// this sidesteps that entirely by using ordinary Text color, which always
-// applies reliably on every platform.
-function StarCell({ fraction, size, theme }: { fraction: number; size: number; theme: ReturnType<typeof useTheme> }) {
-  return (
-    <View style={{ width: size, height: size }}>
-      <Text style={[styles.starGlyph, { width: size, fontSize: size, lineHeight: size, color: theme.textSecondary }]}>★</Text>
-      {fraction > 0 && (
-        // The clip window's width is fixed pixels, not a percentage — a
-        // percentage width here would resize (and re-center) the Text inside
-        // it rather than crop a fixed glyph, so a "half" star could render as
-        // a complete star squeezed into the left half instead of being cut
-        // at the true midpoint. Giving the inner Text the *same* explicit
-        // `width: size` as the base layer keeps both glyphs laid out
-        // identically; only how much of that fixed glyph the window reveals
-        // changes with `fraction`.
-        <View style={{ position: 'absolute', top: 0, left: 0, bottom: 0, width: size * fraction, overflow: 'hidden' }}>
-          <Text style={[styles.starGlyph, { width: size, fontSize: size, lineHeight: size, color: NONS_PRIMARY }]}>★</Text>
-        </View>
-      )}
-    </View>
-  );
-}
-
-// Read-only five-star row at half-star steps from a 0-10 value — shared by
-// the Friends and Community sections below. Mirrors ActivityCard's local
-// StarRow (src/components/activity-card.tsx), which renders the same feed
-// rating value; kept as its own copy here since that one isn't exported.
-function StarRow({ value, size = 13, theme }: { value: number; size?: number; theme: ReturnType<typeof useTheme> }) {
-  return (
-    <View style={styles.starRow}>
-      {[0, 1, 2, 3, 4].map((i) => (
-        <StarCell key={i} fraction={starFraction(value, i)} size={size} theme={theme} />
-      ))}
-    </View>
-  );
 }
 
 // Avatar with a colored-initial fallback when the reviewer has no avatar_url
@@ -158,43 +108,6 @@ function Pager({
         style={{ opacity: page >= totalPages - 1 ? 0.4 : 1 }}>
         <SymbolView name={CHEVRON_RIGHT_ICON} tintColor={theme.textSecondary} size={16} />
       </Pressable>
-    </View>
-  );
-}
-
-// Editable five-star row at half-star steps — mirrors nons-library's
-// StarsSelector.tsx (each star split into a left/right tap zone for
-// half/full increments), built on the same StarCell glyph-overlay as the
-// read-only row above rather than expo-symbols icons.
-function EditableStarRow({
-  value,
-  onChange,
-  onClear,
-  theme,
-}: {
-  value: number;
-  onChange: (value: number) => void;
-  onClear?: () => void;
-  theme: ReturnType<typeof useTheme>;
-}) {
-  return (
-    <View style={styles.editableRatingRow}>
-      <View style={styles.editableStarsGroup}>
-        {[0, 1, 2, 3, 4].map((i) => (
-          <View key={i} style={styles.editableStarCell}>
-            <StarCell fraction={starFraction(value, i)} size={26} theme={theme} />
-            <View style={styles.editableStarHitOverlay}>
-              <Pressable style={styles.editableStarHitHalf} onPress={() => onChange(i * 2 + 1)} hitSlop={4} />
-              <Pressable style={styles.editableStarHitHalf} onPress={() => onChange(i * 2 + 2)} hitSlop={4} />
-            </View>
-          </View>
-        ))}
-      </View>
-      {onClear && value > 0 && (
-        <Pressable onPress={onClear} hitSlop={8} style={styles.editableStarClear}>
-          <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={16} />
-        </Pressable>
-      )}
     </View>
   );
 }
@@ -876,9 +789,15 @@ export default function MediaDetailScreen() {
         </Pressable>
 
         {!media ? (
-          <View style={styles.centered}>
-            <ThemedText themeColor="textSecondary">{error ?? 'Loading…'}</ThemedText>
-          </View>
+          error ? (
+            <View style={styles.centered}>
+              <ThemedText themeColor="textSecondary">{error}</ThemedText>
+            </View>
+          ) : (
+            <ScrollView contentContainerStyle={styles.scrollContent}>
+              <MediaDetailSkeleton />
+            </ScrollView>
+          )
         ) : (
           <ScrollView contentContainerStyle={styles.scrollContent}>
             {/* Mirrors nons-library's MediaOne.tsx compact header: a small
@@ -1015,9 +934,13 @@ export default function MediaDetailScreen() {
                   Editions{editionsTotal ? ` (${editionsTotal})` : ''}
                 </ThemedText>
                 {editionsLoading ? (
-                  <ThemedText themeColor="textSecondary" style={styles.fullBleedLabel}>
-                    Loading…
-                  </ThemedText>
+                  <View style={[styles.editionsRow, styles.fullBleedLabel, { flexDirection: 'row' }]}>
+                    {[0, 1, 2].map((i) => (
+                      <View key={i} style={[styles.editionCard, { borderColor: theme.backgroundSelected }]}>
+                        <SkeletonBlock style={styles.editionCoverWrap} />
+                      </View>
+                    ))}
+                  </View>
                 ) : (
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.editionsRow}>
                     {editions.map((e) => {
@@ -1257,7 +1180,7 @@ export default function MediaDetailScreen() {
                   value={userRating ?? 0}
                   onChange={setMyRating}
                   onClear={userRating ? clearMyRating : undefined}
-                  theme={theme}
+                  style={styles.myRatingRow}
                 />
                 {editingReview ? (
                   <View style={styles.editorBlock}>
@@ -1375,9 +1298,10 @@ export default function MediaDetailScreen() {
                 Friends
               </ThemedText>
               {!friendsLoaded ? (
-                <ThemedText themeColor="textSecondary" style={styles.ratingEmpty}>
-                  Loading…
-                </ThemedText>
+                <>
+                  <ReviewRowSkeleton />
+                  <ReviewRowSkeleton />
+                </>
               ) : friendReviews.length === 0 ? (
                 <ThemedText themeColor="textSecondary" style={styles.ratingEmpty}>
                   No friends have rated this yet.
@@ -1392,7 +1316,7 @@ export default function MediaDetailScreen() {
                       <Text numberOfLines={1} style={[styles.ratingName, { color: theme.text }]}>
                         {r.name || r.username || 'Friend'}
                       </Text>
-                      <StarRow value={r.value} theme={theme} />
+                      <StarRow value={r.value} />
                     </View>
                     {r.review && <Text style={[styles.ratingReview, { color: theme.textSecondary }]}>{r.review}</Text>}
                   </View>
@@ -1450,7 +1374,7 @@ export default function MediaDetailScreen() {
                   <Text style={[styles.communityScore, { color: theme.text }]}>
                     {reviewsPage.count > 0 ? (reviewsPage.average / 2).toFixed(1) : '—'}
                   </Text>
-                  <StarRow value={reviewsPage.average} theme={theme} />
+                  <StarRow value={reviewsPage.average} />
                   <Text style={[styles.communityCount, { color: theme.textSecondary }]}>
                     {reviewsPage.count.toLocaleString()} ratings
                   </Text>
@@ -1458,9 +1382,11 @@ export default function MediaDetailScreen() {
               </View>
 
               {reviewsLoading && reviewsPage.items.length === 0 ? (
-                <ThemedText themeColor="textSecondary" style={styles.ratingEmpty}>
-                  Loading…
-                </ThemedText>
+                <>
+                  <ReviewRowSkeleton />
+                  <ReviewRowSkeleton />
+                  <ReviewRowSkeleton />
+                </>
               ) : reviewsPage.total === 0 ? (
                 <ThemedText themeColor="textSecondary" style={styles.ratingEmpty}>
                   {commWithReview ? 'No written reviews yet.' : 'No ratings yet.'}
@@ -1477,7 +1403,7 @@ export default function MediaDetailScreen() {
                         <Text numberOfLines={1} style={[styles.ratingName, { color: theme.text }]}>
                           {r.name || r.username || 'User'}
                         </Text>
-                        {r.value > 0 && <StarRow value={r.value} theme={theme} />}
+                        {r.value > 0 && <StarRow value={r.value} />}
                         <Text style={[styles.ratingDate, { color: theme.textSecondary }]}>{relativeTime(r.updatedAt)}</Text>
                       </View>
                       {r.review && <Text style={[styles.ratingReview, { color: theme.textSecondary }]}>{r.review}</Text>}
@@ -1739,7 +1665,10 @@ export default function MediaDetailScreen() {
             ) : (
               <ScrollView style={styles.episodesScroll}>
                 {episodesLoading ? (
-                  <ThemedText themeColor="textSecondary">Loading…</ThemedText>
+                  <>
+                    <SkeletonBlock style={{ height: 14, width: '50%', marginBottom: Spacing.two }} />
+                    <SkeletonBlock style={{ height: 14, width: '40%' }} />
+                  </>
                 ) : episodesData && episodesData.total > 0 ? (
                   episodesData.seasons.map((s) => {
                     const seen = s.episodes.filter((ep) => episodesData.watched[ep.id]).length;
@@ -1997,6 +1926,9 @@ const styles = StyleSheet.create({
   ratingEmpty: {
     fontSize: 13,
   },
+  myRatingRow: {
+    marginBottom: Spacing.two,
+  },
   ratingRow: {
     paddingVertical: Spacing.two + 2,
   },
@@ -2032,14 +1964,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#ffffff',
-  },
-  starRow: {
-    flexDirection: 'row',
-    gap: 1,
-  },
-  starGlyph: {
-    textAlign: 'center',
-    includeFontPadding: false,
   },
   communityHeader: {
     flexDirection: 'row',
@@ -2088,34 +2012,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: Spacing.three,
     paddingVertical: Spacing.two,
-  },
-  editableRatingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: Spacing.two,
-  },
-  editableStarsGroup: {
-    flexDirection: 'row',
-  },
-  editableStarCell: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  editableStarHitOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    flexDirection: 'row',
-  },
-  editableStarHitHalf: {
-    flex: 1,
-  },
-  editableStarClear: {
-    marginLeft: Spacing.one,
   },
   editorBlock: {
     gap: Spacing.two,

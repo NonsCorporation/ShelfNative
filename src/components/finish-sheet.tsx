@@ -5,6 +5,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import DateField from '@/components/date-field';
+import { EditableStarRow } from '@/components/star-row';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
@@ -17,67 +18,6 @@ const CHEVRON_DOWN_ICON = { ios: 'chevron.down' as const, android: 'expand_more'
 const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 'check' as const };
 
 const CLOSE_ICON = { ios: 'xmark' as const, android: 'close' as const, web: 'close' as const };
-
-// How full star `i` (0-indexed) should read for a 0-10 rating value, at
-// half-star steps — same math as media/[id].tsx's starFraction, duplicated
-// rather than shared since that one isn't exported (matches this codebase's
-// existing convention of small per-file star-row copies, see StarRow's own
-// header comment there).
-function starFraction(value: number, i: number): number {
-  const starValue = (i + 1) * 2;
-  if (value >= starValue) return 1;
-  if (value === starValue - 1) return 0.5;
-  return 0;
-}
-
-function StarCell({ fraction, size, theme }: { fraction: number; size: number; theme: ReturnType<typeof useTheme> }) {
-  return (
-    <View style={{ width: size, height: size }}>
-      <Text style={[styles.starGlyph, { width: size, fontSize: size, lineHeight: size, color: theme.textSecondary }]}>★</Text>
-      {fraction > 0 && (
-        <View style={{ position: 'absolute', top: 0, left: 0, bottom: 0, width: size * fraction, overflow: 'hidden' }}>
-          <Text style={[styles.starGlyph, { width: size, fontSize: size, lineHeight: size, color: NONS_PRIMARY }]}>★</Text>
-        </View>
-      )}
-    </View>
-  );
-}
-
-// Editable five-star row at half-star steps — mirrors nons-library's
-// StarsSelector.tsx (each star split into a left/right tap zone for
-// half/full increments).
-function EditableStarRow({
-  value,
-  onChange,
-  onClear,
-  theme,
-}: {
-  value: number;
-  onChange: (value: number) => void;
-  onClear?: () => void;
-  theme: ReturnType<typeof useTheme>;
-}) {
-  return (
-    <View style={styles.editableRatingRow}>
-      <View style={styles.editableStarsGroup}>
-        {[0, 1, 2, 3, 4].map((i) => (
-          <View key={i} style={styles.editableStarCell}>
-            <StarCell fraction={starFraction(value, i)} size={32} theme={theme} />
-            <View style={styles.editableStarHitOverlay}>
-              <Pressable style={styles.editableStarHitHalf} onPress={() => onChange(i * 2 + 1)} hitSlop={4} />
-              <Pressable style={styles.editableStarHitHalf} onPress={() => onChange(i * 2 + 2)} hitSlop={4} />
-            </View>
-          </View>
-        ))}
-      </View>
-      {onClear && value > 0 && (
-        <Pressable onPress={onClear} hitSlop={8} style={styles.editableStarClear}>
-          <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={16} />
-        </Pressable>
-      )}
-    </View>
-  );
-}
 
 export type FinishSheetMedia = {
   id: number;
@@ -260,7 +200,13 @@ export default function FinishSheet({ visible, media, onClose, onFinished }: Pro
             <ThemedText type="small" themeColor="textSecondary" style={styles.label}>
               Rating
             </ThemedText>
-            <EditableStarRow value={rating ?? 0} onChange={setRating} onClear={() => setRating(null)} theme={theme} />
+            <EditableStarRow
+              value={rating ?? 0}
+              onChange={setRating}
+              onClear={() => setRating(null)}
+              starSize={22}
+              style={styles.ratingRow}
+            />
 
             <ThemedText type="small" themeColor="textSecondary" style={styles.label}>
               Review
@@ -509,37 +455,8 @@ const styles = StyleSheet.create({
   label: {
     marginBottom: Spacing.one,
   },
-  starGlyph: {
-    textAlign: 'center',
-    includeFontPadding: false,
-  },
-  editableRatingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  ratingRow: {
     marginBottom: Spacing.three,
-  },
-  editableStarsGroup: {
-    flexDirection: 'row',
-  },
-  editableStarCell: {
-    width: 38,
-    height: 38,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  editableStarHitOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    flexDirection: 'row',
-  },
-  editableStarHitHalf: {
-    flex: 1,
-  },
-  editableStarClear: {
-    marginLeft: Spacing.one,
   },
   reviewInput: {
     minHeight: 90,
