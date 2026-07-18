@@ -3,12 +3,13 @@ import { GlassView, isGlassEffectAPIAvailable } from 'expo-glass-effect';
 import { Image } from 'expo-image';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { useEffect } from 'react';
-import { Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Spacing } from '@/constants/theme';
 import { useAuth } from '@/contexts/auth-context';
+import { useThemeMode } from '@/contexts/theme-context';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -98,8 +99,8 @@ function TabButton({
 
 export function CustomTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
-  const scheme = useColorScheme();
-  const colors = PILL_COLORS[scheme === 'dark' ? 'dark' : 'light'];
+  const { colorScheme } = useThemeMode();
+  const colors = PILL_COLORS[colorScheme];
   const { user } = useAuth();
 
   const pillStyle = [styles.pill, { backgroundColor: colors.bg, borderColor: colors.border }];

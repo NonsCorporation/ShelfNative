@@ -1,12 +1,12 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme } from 'react-native';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { AuthProvider, useAuth } from '@/contexts/auth-context';
 import { CollectionProvider } from '@/contexts/collection-context';
 import { ListProvider } from '@/contexts/list-context';
 import { PreferencesProvider } from '@/contexts/preferences-context';
+import { ThemeModeProvider, useThemeMode } from '@/contexts/theme-context';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -37,6 +37,7 @@ function RootNavigator() {
         <Stack.Screen name="u/[id]" />
         <Stack.Screen name="u/[id]/library" />
         <Stack.Screen name="statistics" />
+        <Stack.Screen name="settings" />
       </Stack.Protected>
       <Stack.Protected guard={!isAuthenticated}>
         <Stack.Screen name="login" />
@@ -45,8 +46,8 @@ function RootNavigator() {
   );
 }
 
-export default function RootLayout() {
-  const colorScheme = useColorScheme();
+function ThemedApp() {
+  const { colorScheme } = useThemeMode();
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <AnimatedSplashOverlay />
@@ -60,5 +61,13 @@ export default function RootLayout() {
         </PreferencesProvider>
       </AuthProvider>
     </ThemeProvider>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <ThemeModeProvider>
+      <ThemedApp />
+    </ThemeModeProvider>
   );
 }

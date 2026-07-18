@@ -13,9 +13,9 @@ import { Platform } from 'react-native';
 export const Colors = {
   light: {
     text: '#1a1a1a', // --text
-    background: '#f4f4f4', // --bg (nonslightbg)
-    backgroundElement: '#ffffff', // --container (nonslightcontainer) — card bg
-    backgroundSelected: '#f3f3f6', // --container-2
+    background: '#d6d6d6', // --bg (nonslightbg)
+    backgroundElement: '#eeeeee', // --container (nonslightcontainer) — card bg
+    backgroundSelected: '#e0e0e0', // --container-2
     textSecondary: '#6e6e6e', // --text-muted (nonslightgray)
   },
   dark: {

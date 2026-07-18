@@ -413,7 +413,7 @@ export default function LibraryScreen() {
   const [ratedOnly, setRatedOnly] = useState(false);
   const [reviewedOnly, setReviewedOnly] = useState(false);
   const [collectionId, setCollectionId] = useState<number | null>(null);
-  const [sortKey, setSortKey] = useState<SortKey>('added');
+  const [sortKey, setSortKey] = useState<SortKey>('activity');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [view, setView] = useState<'grid' | 'list'>('grid');
