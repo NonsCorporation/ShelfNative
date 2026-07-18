@@ -1,7 +1,7 @@
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -17,6 +17,7 @@ const ADD_ICON = { ios: 'plus' as const, android: 'add' as const, web: 'add' as 
 const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 'check' as const };
 const CLOSE_ICON = { ios: 'xmark' as const, android: 'close' as const, web: 'close' as const };
 const LAYERS_ICON = { ios: 'square.stack.3d.up' as const, android: 'layers' as const, web: 'layers' as const };
+const TRASH_ICON = { ios: 'trash' as const, android: 'delete' as const, web: 'delete' as const };
 
 const STATUS_ORDER: ShelfStatus[] = ['wishlist', 'active', 'done', 'dnf'];
 
@@ -37,13 +38,19 @@ export function ShelfStatusSheet<T extends ShelfItemLike>({
   status,
   onClose,
   onChangeStatus,
+  onRemove,
 }: {
   item: T | null;
   status: ShelfStatus | null;
   onClose: () => void;
   onChangeStatus: (item: T, status: ShelfStatus) => void;
+  /** Clears the shelf entry entirely — same bottom-of-sheet link as
+   *  media/[id].tsx's ShelfStatusBar. Only rendered once the item has a
+   *  status (nothing to remove otherwise). */
+  onRemove?: (item: T) => void;
 }) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const { collections, createCollection } = useCollections();
   const { lists, createList } = useLists();
   const [itemCollectionIds, setItemCollectionIds] = useState<number[]>([]);
@@ -132,11 +139,23 @@ export function ShelfStatusSheet<T extends ShelfItemLike>({
     }
   }, [newListTitle, item, createList]);
 
+  const confirmRemove = useCallback(() => {
+    if (!item || !onRemove) return;
+    Alert.alert(
+      'Remove from shelf?',
+      'This removes it from your shelf along with any rating, review, and progress. It can be added back later.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Remove', style: 'destructive', onPress: () => onRemove(item) },
+      ]
+    );
+  }, [item, onRemove]);
+
   return (
     <Modal visible={!!item} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={styles.modalBackdrop} onPress={onClose} />
-      <SafeAreaView style={styles.sheetWrap} edges={['bottom']} pointerEvents="box-none">
-        <ThemedView type="backgroundElement" style={styles.sheet}>
+      <View style={styles.sheetWrap} pointerEvents="box-none">
+        <ThemedView type="backgroundElement" style={[styles.sheet, { paddingBottom: insets.bottom + Spacing.four }]}>
           <View style={styles.sheetHeader}>
             <ThemedText type="smallBold" numberOfLines={1} style={styles.sheetTitle}>
               {item?.title}
@@ -295,9 +314,21 @@ export function ShelfStatusSheet<T extends ShelfItemLike>({
                 <Text style={[styles.newCollectionButtonText, { color: theme.textSecondary }]}>New list</Text>
               </Pressable>
             )}
+
+            {/* Remove from shelf — same bottom-of-sheet link as
+                media/[id].tsx's ShelfStatusBar sheet. */}
+            {status && onRemove && (
+              <>
+                <View style={[styles.sheetDivider, { backgroundColor: theme.backgroundSelected }]} />
+                <Pressable onPress={confirmRemove} style={styles.removeShelfRow}>
+                  <SymbolView name={TRASH_ICON} tintColor={theme.textSecondary} size={14} />
+                  <Text style={[styles.removeShelfText, { color: theme.textSecondary }]}>Remove from shelf</Text>
+                </Pressable>
+              </>
+            )}
           </ScrollView>
         </ThemedView>
-      </SafeAreaView>
+      </View>
     </Modal>
   );
 }
@@ -359,4 +390,6 @@ const styles = StyleSheet.create({
   newCollectionCreateText: { color: NONS_PRIMARY, fontSize: 13, fontWeight: '600' },
   newCollectionButton: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one, marginTop: Spacing.two },
   newCollectionButtonText: { fontSize: 12 },
+  removeShelfRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
+  removeShelfText: { fontSize: 12, fontWeight: '600' },
 });

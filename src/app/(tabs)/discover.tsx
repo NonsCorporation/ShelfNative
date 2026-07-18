@@ -334,6 +334,23 @@ export default function DiscoverScreen() {
     [changeStatus]
   );
 
+  const removeFromShelf = useCallback(async (item: CatalogItem) => {
+    setShelfMap((prev) => {
+      const next = new Map(prev);
+      next.delete(item.id);
+      return next;
+    });
+    setSheetItem(null);
+    try {
+      await Promise.all([
+        libraryFetch(`/api/shelf/${item.id}`, { method: 'DELETE' }),
+        libraryFetch(`/api/media/${item.id}/rating`, { method: 'DELETE' }),
+      ]);
+    } catch {
+      // best-effort — a refresh would show the true saved state
+    }
+  }, []);
+
   const handleJoinChallenge = useCallback(async (c: Challenge) => {
     const updated = await challengeService.joinChallenge(c.id);
     setChallenges((prev) => prev.map((x) => (x.id === c.id ? updated : x)));
@@ -537,6 +554,7 @@ export default function DiscoverScreen() {
         status={sheetItem ? shelfMap.get(sheetItem.id) ?? null : null}
         onClose={() => setSheetItem(null)}
         onChangeStatus={changeStatus}
+        onRemove={removeFromShelf}
       />
 
       {/* Create a community challenge — prepends the new one to the list. */}

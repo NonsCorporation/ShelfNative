@@ -163,6 +163,23 @@ export default function SearchScreen() {
     }
   }, []);
 
+  const removeFromShelf = useCallback(async (item: CatalogItem) => {
+    setShelfMap((prev) => {
+      const next = new Map(prev);
+      next.delete(item.id);
+      return next;
+    });
+    setSheetItem(null);
+    try {
+      await Promise.all([
+        libraryFetch(`/api/shelf/${item.id}`, { method: 'DELETE' }),
+        libraryFetch(`/api/media/${item.id}/rating`, { method: 'DELETE' }),
+      ]);
+    } catch {
+      // best-effort — a refresh would show the true saved state
+    }
+  }, []);
+
   useEffect(() => {
     if (!query) {
       // Wrapped in an IIFE, not called directly: react-hooks/set-state-in-effect
@@ -457,6 +474,7 @@ export default function SearchScreen() {
         status={sheetItem ? shelfMap.get(sheetItem.id) ?? null : null}
         onClose={() => setSheetItem(null)}
         onChangeStatus={changeStatus}
+        onRemove={removeFromShelf}
       />
     </ThemedView>
   );

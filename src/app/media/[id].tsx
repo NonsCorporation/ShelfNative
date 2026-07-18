@@ -23,17 +23,14 @@ import { MediaDetailSkeleton, ReviewRowSkeleton, SkeletonBlock } from '@/compone
 import { EditableStarRow, StarRow } from '@/components/star-row';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
+import { ShelfStatusSheet } from '@/components/shelf-status-sheet';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/contexts/auth-context';
-import { useCollections } from '@/contexts/collection-context';
-import { useLists } from '@/contexts/list-context';
 import { useTheme } from '@/hooks/use-theme';
 import { relativeTime } from '@/lib/activity';
 import { libraryFetch } from '@/lib/api';
 import { creatorLine, MediaType, NONS_PRIMARY, shelfOptionLabel, ShelfStatus, STATUS_COLOR, TYPE_SYMBOL } from '@/lib/media';
 import { colorFor, CommunityReview, getFriendIds, getReviews, ReviewSort, ReviewsPage } from '@/lib/reviews';
-import { collectionService } from '@/services/collectionService';
-import { listService } from '@/services/listService';
 
 const BACK_ICON = { ios: 'chevron.left' as const, android: 'arrow_back' as const, web: 'arrow_back' as const };
 const CHEVRON_DOWN_ICON = { ios: 'chevron.down' as const, android: 'expand_more' as const, web: 'expand_more' as const };
@@ -42,7 +39,6 @@ const CHEVRON_RIGHT_ICON = { ios: 'chevron.right' as const, android: 'chevron_ri
 const ADD_ICON = { ios: 'plus' as const, android: 'add' as const, web: 'add' as const };
 const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 'check' as const };
 const CLOSE_ICON = { ios: 'xmark' as const, android: 'close' as const, web: 'close' as const };
-const LAYERS_ICON = { ios: 'square.stack.3d.up' as const, android: 'layers' as const, web: 'layers' as const };
 // Matches nons-library's ShelfStatusBar "update progress" button (IoTrendingUpOutline).
 const PROGRESS_ICON = { ios: 'chart.line.uptrend.xyaxis' as const, android: 'trending_up' as const, web: 'trending_up' as const };
 // Matches nons-library's private-note section (FiClipboard title icon, IoLockClosedOutline "only visible to you" hint).
@@ -111,8 +107,6 @@ function Pager({
     </View>
   );
 }
-
-const STATUS_ORDER: ShelfStatus[] = ['wishlist', 'active', 'done', 'dnf'];
 
 // Mirrors nons-library's MediaOne.tsx mobile compact header, which sizes its
 // cover at Tailwind's w-24 (96px) rather than filling the screen width.
@@ -207,14 +201,6 @@ export default function MediaDetailScreen() {
   // opened in place of an immediate status change when the user picks
   // "Already read"/"Already watched" (see changeStatus below).
   const [finishSheetOpen, setFinishSheetOpen] = useState(false);
-  const { collections, createCollection: createCollectionCtx } = useCollections();
-  const [itemCollectionIds, setItemCollectionIds] = useState<number[]>([]);
-  const [creatingCollection, setCreatingCollection] = useState(false);
-  const [newCollectionName, setNewCollectionName] = useState('');
-  const { lists, createList: createListCtx } = useLists();
-  const [itemListIds, setItemListIds] = useState<number[]>([]);
-  const [creatingList, setCreatingList] = useState(false);
-  const [newListTitle, setNewListTitle] = useState('');
   // Enriches the "Reading"/"Watching" label with the latest progress, same as
   // ShelfStatusBar — only fetched once the item is actually active.
   const [progressLabel, setProgressLabel] = useState<string | null>(null);
@@ -532,28 +518,6 @@ export default function MediaDetailScreen() {
     };
   }, [media, commSort, commWithReview, commPage]);
 
-  // Which of the user's collections/lists (from CollectionProvider/
-  // ListProvider — see contexts/collection-context.tsx, list-context.tsx)
-  // already contain this item — fetched once the item itself is known, not
-  // lazily on sheet-open like the web popover (simpler, and this screen has
-  // no other reason to avoid the call).
-  useEffect(() => {
-    if (!media) return;
-    let cancelled = false;
-    (async () => {
-      const [colIds, listIds] = await Promise.all([
-        collectionService.getItemCollections(media.id),
-        listService.getItemLists(media.id),
-      ]);
-      if (cancelled) return;
-      setItemCollectionIds(colIds);
-      setItemListIds(listIds);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [media]);
-
   // Same page-count / episode-count enrichment as the library list's progress
   // bar, just condensed into the status label instead of a bar + percentage.
   useEffect(() => {
@@ -610,67 +574,27 @@ export default function MediaDetailScreen() {
     [media]
   );
 
-  const toggleCollection = useCallback(
-    async (collectionId: number) => {
-      if (!media) return;
-      const next = itemCollectionIds.includes(collectionId)
-        ? itemCollectionIds.filter((cid) => cid !== collectionId)
-        : [...itemCollectionIds, collectionId];
-      setItemCollectionIds(next);
-      try {
-        await collectionService.setItemCollections(media.id, next);
-      } catch {
-        // best-effort
-      }
-    },
-    [media, itemCollectionIds]
-  );
-
-  const createCollection = useCallback(async () => {
-    const name = newCollectionName.trim();
-    if (!name || !media) return;
+  // Mirrors nons-library's ShelfStatusBar onRemove — clears the shelf entry
+  // along with its rating/review/progress (deleteItem on web), rather than
+  // just the status, so re-adding later starts clean instead of resurrecting
+  // stale numbers.
+  const removeFromShelf = useCallback(async () => {
+    if (!media) return;
+    setSheetOpen(false);
+    setShelfStatus(null);
+    setUserRating(null);
+    setUserReview('');
+    setProgressLabel(null);
+    setLatestPage(0);
     try {
-      const collection = await createCollectionCtx(name);
-      setNewCollectionName('');
-      setCreatingCollection(false);
-
-      const next = [...itemCollectionIds, collection.id];
-      setItemCollectionIds(next);
-      await collectionService.setItemCollections(media.id, next);
+      await Promise.all([
+        libraryFetch(`/api/shelf/${media.id}`, { method: 'DELETE' }),
+        libraryFetch(`/api/media/${media.id}/rating`, { method: 'DELETE' }),
+      ]);
     } catch {
-      // best-effort
+      // best-effort — a refresh of this screen will show the true state
     }
-  }, [newCollectionName, media, itemCollectionIds, createCollectionCtx]);
-
-  const toggleList = useCallback(
-    async (listId: number) => {
-      if (!media) return;
-      const inList = itemListIds.includes(listId);
-      setItemListIds((prev) => (inList ? prev.filter((lid) => lid !== listId) : [...prev, listId]));
-      try {
-        if (inList) await listService.removeListItem(listId, media.id);
-        else await listService.addListItem(listId, media.id);
-      } catch {
-        // best-effort
-      }
-    },
-    [media, itemListIds]
-  );
-
-  const createList = useCallback(async () => {
-    const title = newListTitle.trim();
-    if (!title || !media) return;
-    try {
-      const list = await createListCtx(title);
-      setNewListTitle('');
-      setCreatingList(false);
-
-      setItemListIds((prev) => [...prev, list.id]);
-      await listService.addListItem(list.id, media.id);
-    } catch {
-      // best-effort
-    }
-  }, [newListTitle, media, createListCtx]);
+  }, [media]);
 
   const openProgressModal = useCallback(async () => {
     if (!media) return;
@@ -849,9 +773,12 @@ export default function MediaDetailScreen() {
                 {/* Status + collections — mirrors nons-library's ShelfStatusBar,
                     with the update-progress icon folded into the same pill
                     (rather than a separate floating button) so it can't drift
-                    out of alignment with it. */}
+                    out of alignment with it. Not yet on the shelf: a single
+                    tap adds it as "want to" directly, same as web's onClick
+                    (onShelf ? handleToggle : () => onStatusChange('wishlist'))
+                    — only opens the sheet once there's a status to change. */}
                 <Pressable
-                  onPress={() => setSheetOpen(true)}
+                  onPress={() => (shelfStatus ? setSheetOpen(true) : changeStatus('wishlist'))}
                   style={[
                     styles.shelfButton,
                     { borderColor: shelfStatus ? STATUS_COLOR[shelfStatus] : theme.backgroundElement },
@@ -877,11 +804,9 @@ export default function MediaDetailScreen() {
                     </Pressable>
                   )}
 
-                  <SymbolView
-                    name={CHEVRON_DOWN_ICON}
-                    tintColor={shelfStatus ? STATUS_COLOR[shelfStatus] : theme.textSecondary}
-                    size={15}
-                  />
+                  {shelfStatus && (
+                    <SymbolView name={CHEVRON_DOWN_ICON} tintColor={STATUS_COLOR[shelfStatus]} size={15} />
+                  )}
                 </Pressable>
               </View>
             </View>
@@ -1417,194 +1342,25 @@ export default function MediaDetailScreen() {
         )}
       </SafeAreaView>
 
-      {/* Status + collections bottom sheet, same pattern as the Library
-          screen's sort menu: backdrop dismiss + a rounded sheet. */}
-      <Modal visible={sheetOpen} transparent animationType="slide" onRequestClose={() => setSheetOpen(false)}>
-        <Pressable style={styles.modalBackdrop} onPress={() => setSheetOpen(false)} />
-        <SafeAreaView style={styles.sheetWrap} edges={['bottom']} pointerEvents="box-none">
-          <ThemedView type="backgroundElement" style={styles.sheet}>
-            <View style={styles.sheetHeader}>
-              <ThemedText type="smallBold">Status</ThemedText>
-              <Pressable onPress={() => setSheetOpen(false)} hitSlop={8}>
-                <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={18} />
-              </Pressable>
-            </View>
-
-            <ScrollView style={styles.statusListsScroll} showsVerticalScrollIndicator={false}>
-            <View style={styles.statusOptionsRow}>
-              {STATUS_ORDER.map((status) => {
-                const color = STATUS_COLOR[status];
-                const isCurrent = shelfStatus === status;
-                return (
-                  <Pressable
-                    key={status}
-                    onPress={() => {
-                      // Mirrors nons-library's ShelfStatusBar onStatusChange:
-                      // "done" doesn't apply immediately, it opens the rating
-                      // sheet first (see FinishSheet's onFinished below).
-                      if (status === 'done') {
-                        setSheetOpen(false);
-                        setFinishSheetOpen(true);
-                        return;
-                      }
-                      changeStatus(status);
-                    }}
-                    style={[
-                      styles.statusOption,
-                      { borderColor: color, backgroundColor: isCurrent ? `${color}26` : 'transparent' },
-                    ]}>
-                    {isCurrent && <SymbolView name={CHECK_ICON} tintColor={color} size={12} />}
-                    <Text style={[styles.statusOptionText, { color }]}>
-                      {shelfOptionLabel(status, media?.type === 'book')}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <View style={[styles.sheetDivider, { backgroundColor: theme.backgroundSelected }]} />
-
-            <ThemedText type="small" themeColor="textSecondary" style={styles.collectionsLabel}>
-              Collections
-            </ThemedText>
-
-            {collections.length === 0 && !creatingCollection ? (
-              <ThemedText type="small" themeColor="textSecondary">
-                No collections yet
-              </ThemedText>
-            ) : (
-              <View style={styles.collectionsRow}>
-                {collections.map((col) => {
-                  const on = itemCollectionIds.includes(col.id);
-                  return (
-                    <Pressable
-                      key={col.id}
-                      onPress={() => toggleCollection(col.id)}
-                      style={[
-                        styles.collectionChip,
-                        on
-                          ? { backgroundColor: `${NONS_PRIMARY}33`, borderColor: 'transparent' }
-                          : { borderColor: theme.backgroundElement },
-                      ]}>
-                      <SymbolView
-                        name={on ? CHECK_ICON : ADD_ICON}
-                        tintColor={on ? NONS_PRIMARY : theme.textSecondary}
-                        size={12}
-                      />
-                      <Text style={[styles.collectionChipText, { color: on ? NONS_PRIMARY : theme.textSecondary }]}>
-                        {col.name}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            )}
-
-            {creatingCollection ? (
-              <View style={styles.newCollectionRow}>
-                <TextInput
-                  value={newCollectionName}
-                  onChangeText={setNewCollectionName}
-                  placeholder="Collection name"
-                  placeholderTextColor={theme.textSecondary}
-                  autoFocus
-                  onSubmitEditing={createCollection}
-                  style={[styles.newCollectionInput, { backgroundColor: theme.background, color: theme.text }]}
-                />
-                <Pressable onPress={createCollection} disabled={!newCollectionName.trim()}>
-                  <Text style={[styles.newCollectionCreateText, { opacity: newCollectionName.trim() ? 1 : 0.4 }]}>
-                    Create
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    setCreatingCollection(false);
-                    setNewCollectionName('');
-                  }}
-                  hitSlop={8}>
-                  <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={16} />
-                </Pressable>
-              </View>
-            ) : (
-              <Pressable onPress={() => setCreatingCollection(true)} style={styles.newCollectionButton}>
-                <SymbolView name={ADD_ICON} tintColor={theme.textSecondary} size={13} />
-                <Text style={[styles.newCollectionButtonText, { color: theme.textSecondary }]}>New collection</Text>
-              </Pressable>
-            )}
-
-            <View style={[styles.sheetDivider, { backgroundColor: theme.backgroundSelected }]} />
-
-            <ThemedText type="small" themeColor="textSecondary" style={styles.collectionsLabel}>
-              Lists
-            </ThemedText>
-
-            {lists.length === 0 && !creatingList ? (
-              <ThemedText type="small" themeColor="textSecondary">
-                No lists yet
-              </ThemedText>
-            ) : (
-              <View style={styles.collectionsRow}>
-                {lists.map((l) => {
-                  const on = itemListIds.includes(l.id);
-                  return (
-                    <Pressable
-                      key={l.id}
-                      onPress={() => toggleList(l.id)}
-                      style={[
-                        styles.collectionChip,
-                        on
-                          ? { backgroundColor: `${NONS_PRIMARY}33`, borderColor: 'transparent' }
-                          : { borderColor: theme.backgroundElement },
-                      ]}>
-                      <SymbolView
-                        name={on ? CHECK_ICON : ADD_ICON}
-                        tintColor={on ? NONS_PRIMARY : theme.textSecondary}
-                        size={12}
-                      />
-                      <Text style={[styles.collectionChipText, { color: on ? NONS_PRIMARY : theme.textSecondary }]}>
-                        {l.title}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            )}
-
-            {creatingList ? (
-              <View style={styles.newCollectionRow}>
-                <TextInput
-                  value={newListTitle}
-                  onChangeText={setNewListTitle}
-                  placeholder="List title"
-                  placeholderTextColor={theme.textSecondary}
-                  autoFocus
-                  onSubmitEditing={createList}
-                  style={[styles.newCollectionInput, { backgroundColor: theme.background, color: theme.text }]}
-                />
-                <Pressable onPress={createList} disabled={!newListTitle.trim()}>
-                  <Text style={[styles.newCollectionCreateText, { opacity: newListTitle.trim() ? 1 : 0.4 }]}>
-                    Create
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    setCreatingList(false);
-                    setNewListTitle('');
-                  }}
-                  hitSlop={8}>
-                  <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={16} />
-                </Pressable>
-              </View>
-            ) : (
-              <Pressable onPress={() => setCreatingList(true)} style={styles.newCollectionButton}>
-                <SymbolView name={LAYERS_ICON} tintColor={theme.textSecondary} size={13} />
-                <Text style={[styles.newCollectionButtonText, { color: theme.textSecondary }]}>New list</Text>
-              </Pressable>
-            )}
-            </ScrollView>
-          </ThemedView>
-        </SafeAreaView>
-      </Modal>
+      {/* Status + Collections + Lists — shared with Discover/Search's
+          quick-add sheet (see components/shelf-status-sheet.tsx), rather
+          than this screen carrying its own copy. "done" is intercepted
+          before it reaches changeStatus: it doesn't apply immediately, it
+          opens the rating sheet first (see FinishSheet's onFinished below). */}
+      <ShelfStatusSheet
+        item={sheetOpen ? media : null}
+        status={shelfStatus}
+        onClose={() => setSheetOpen(false)}
+        onChangeStatus={(_item, status) => {
+          if (status === 'done') {
+            setSheetOpen(false);
+            setFinishSheetOpen(true);
+            return;
+          }
+          changeStatus(status);
+        }}
+        onRemove={() => removeFromShelf()}
+      />
 
       {/* Update-progress modal — mirrors nons-library's ProgressModal.tsx,
           scoped to "main details": a page input for books, an episode
@@ -2079,87 +1835,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.four,
     paddingBottom: Spacing.four,
   },
-  statusListsScroll: {
-    // Status + Collections + Lists together can outgrow the screen on
-    // smaller devices now that there are two chip sections instead of one.
-    maxHeight: 480,
-  },
   sheetHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: Spacing.three,
-  },
-  statusOptionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.two,
-  },
-  statusOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.one,
-    borderRadius: Spacing.four,
-    borderWidth: 1,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.one + 2,
-  },
-  statusOptionText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  sheetDivider: {
-    height: 1,
-    marginVertical: Spacing.three,
-  },
-  collectionsLabel: {
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: Spacing.two,
-  },
-  collectionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.two,
-  },
-  collectionChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.one,
-    borderRadius: Spacing.four,
-    borderWidth: 1,
-    paddingHorizontal: Spacing.two + 2,
-    paddingVertical: Spacing.one,
-  },
-  collectionChipText: {
-    fontSize: 12,
-  },
-  newCollectionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    marginTop: Spacing.two,
-  },
-  newCollectionInput: {
-    flex: 1,
-    borderRadius: Spacing.two,
-    paddingHorizontal: Spacing.two + 2,
-    paddingVertical: Spacing.one + 2,
-    fontSize: 13,
-  },
-  newCollectionCreateText: {
-    color: NONS_PRIMARY,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  newCollectionButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.one,
-    marginTop: Spacing.two,
-  },
-  newCollectionButtonText: {
-    fontSize: 12,
   },
   progressSheet: {
     maxHeight: '80%',
