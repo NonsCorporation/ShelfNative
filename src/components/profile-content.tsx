@@ -491,7 +491,11 @@ export function ProfileContent({ usernameOverride }: { usernameOverride?: string
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.previewRow}>
             {ordered.map((c) => (
-              <ChallengeBadge key={c.id} challenge={c} year={year} />
+              <Link key={c.id} href={{ pathname: '/challenge/[uuid]', params: { uuid: c.uuid } }} asChild>
+                <Pressable>
+                  <ChallengeBadge challenge={c} year={year} />
+                </Pressable>
+              </Link>
             ))}
           </ScrollView>
         </View>

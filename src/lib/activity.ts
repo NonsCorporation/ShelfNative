@@ -82,7 +82,7 @@ export function challengeEventTitle(challenge: ActivityChallenge): string {
   return challenge.title;
 }
 
-const CHALLENGE_GOAL_UNIT: Record<MediaType, string> = { book: 'books', movie: 'films', series: 'series' };
+export const CHALLENGE_GOAL_UNIT: Record<MediaType, string> = { book: 'books', movie: 'films', series: 'series' };
 
 // "Goal · 10 books" — only when the joiner set a numeric goal. Port of
 // nons-library's ChallengeActivityCard goalText (feedGoalFilms/Series/Books).

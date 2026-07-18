@@ -11,6 +11,7 @@ import {
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -29,7 +30,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { FEED_BLOCKS, FeedBlock, usePreferences } from '@/contexts/preferences-context';
 import { useTheme } from '@/hooks/use-theme';
 import { libraryFetch, nonsFetch } from '@/lib/api';
-import type { ActivityEvent } from '@/lib/activity';
+import { CHALLENGE_GOAL_UNIT, type ActivityEvent } from '@/lib/activity';
 import { creatorLine, MediaType, NONS_PRIMARY, ShelfStatus, STATUS_COLOR } from '@/lib/media';
 import { Challenge, challengeService, challengeYear, isYearlyReadingGoal } from '@/services/challengeService';
 
@@ -100,10 +101,12 @@ export default function HomeScreen() {
   const [shelfItems, setShelfItems] = useState<ShelfItem[]>([]);
   const [progressMap, setProgressMap] = useState<Map<number, number>>(new Map());
   const [challenge, setChallenge] = useState<Challenge | null>(null);
+  const [goalModalOpen, setGoalModalOpen] = useState(false);
+  const [goalInput, setGoalInput] = useState('');
+  const [savingGoal, setSavingGoal] = useState(false);
   const [trending, setTrending] = useState<CatalogItem[]>([]);
   const [showAllInProgress, setShowAllInProgress] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [joiningChallenge, setJoiningChallenge] = useState(false);
 
   const load = useCallback(async () => {
     if (!user?.id) return;
@@ -233,18 +236,32 @@ export default function HomeScreen() {
     }
   }, [loadingMore, items, total, userIds]);
 
-  const handleJoinChallenge = useCallback(async () => {
+  // The official yearly challenge is goal-based (period !== ''), so tapping
+  // it opens the goal sheet rather than joining outright — mirrors
+  // nons-library's ChallengeDetail.tsx, where setChallengeGoal joins
+  // implicitly if the caller isn't already a participant. Pre-fills with the
+  // current target when one's already set, same as web's "Change goal".
+  const openGoalModal = useCallback(() => {
     if (!challenge) return;
-    setJoiningChallenge(true);
+    setGoalInput(challenge.target ? String(challenge.target) : '');
+    setGoalModalOpen(true);
+  }, [challenge]);
+
+  const handleSaveGoal = useCallback(async () => {
+    if (!challenge) return;
+    const n = Number(goalInput);
+    if (!n || n <= 0) return;
+    setSavingGoal(true);
     try {
-      const updated = await challengeService.joinChallenge(challenge.id);
+      const updated = await challengeService.setChallengeGoal(challenge.id, n);
       setChallenge(updated);
+      setGoalModalOpen(false);
     } catch {
       // best-effort
     } finally {
-      setJoiningChallenge(false);
+      setSavingGoal(false);
     }
-  }, [challenge]);
+  }, [challenge, goalInput]);
 
   const activeItems = shelfItems.filter((it) => it.status === 'active');
   const finishedThisMonth = (() => {
@@ -325,12 +342,7 @@ export default function HomeScreen() {
                   )}
 
                   {feedBlocks.challenge && (
-                    <ChallengeCard
-                      style={{ width: cardWidth }}
-                      challenge={challenge}
-                      busy={joiningChallenge}
-                      onJoin={handleJoinChallenge}
-                    />
+                    <ChallengeCard style={{ width: cardWidth }} challenge={challenge} busy={savingGoal} onSetGoal={openGoalModal} />
                   )}
 
                   {feedBlocks.stats && (
@@ -486,6 +498,52 @@ export default function HomeScreen() {
           </ThemedView>
         </View>
       </Modal>
+
+      {/* Set/change the personal goal for the official yearly challenge —
+          port of nons-library's ChallengeDetail.tsx goal panel (plain number
+          input + "books"/"films"/"series" unit label + save button), just in
+          a bottom sheet since there's no challenge detail screen here. */}
+      <Modal visible={goalModalOpen} transparent animationType="slide" onRequestClose={() => setGoalModalOpen(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setGoalModalOpen(false)} />
+        <View style={styles.sheetWrap} pointerEvents="box-none">
+          <ThemedView
+            type="backgroundElement"
+            style={[styles.sheet, { paddingBottom: insets.bottom + Spacing.three }]}>
+            <View style={[styles.sheetHandle, { backgroundColor: theme.backgroundSelected }]} />
+            <View style={styles.sheetHeaderRow}>
+              <View>
+                <ThemedText type="smallBold">Set your goal</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  {challenge ? `${challengeYear(challenge)} Reading Challenge` : 'Reading challenge'}
+                </ThemedText>
+              </View>
+              <Pressable onPress={() => setGoalModalOpen(false)} hitSlop={8}>
+                <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={18} />
+              </Pressable>
+            </View>
+            <View style={styles.goalInputRow}>
+              <TextInput
+                value={goalInput}
+                onChangeText={setGoalInput}
+                keyboardType="number-pad"
+                placeholder="30"
+                placeholderTextColor={theme.textSecondary}
+                autoFocus
+                style={[styles.goalInput, { backgroundColor: theme.backgroundSelected, color: theme.text }]}
+              />
+              <Text style={[styles.goalInputUnit, { color: theme.textSecondary }]}>
+                {CHALLENGE_GOAL_UNIT[(challenge?.media_type || 'book') as MediaType]}
+              </Text>
+              <Pressable
+                onPress={handleSaveGoal}
+                disabled={savingGoal || !goalInput}
+                style={[styles.goalSaveButton, { backgroundColor: NONS_PRIMARY, opacity: savingGoal || !goalInput ? 0.6 : 1 }]}>
+                <Text style={styles.goalSaveButtonText}>{savingGoal ? 'Saving…' : 'Set goal'}</Text>
+              </Pressable>
+            </View>
+          </ThemedView>
+        </View>
+      </Modal>
     </ThemedView>
   );
 }
@@ -538,12 +596,12 @@ function InProgressRow({ item, pct }: { item: ShelfItem; pct: number }) {
 function ChallengeCard({
   challenge,
   busy,
-  onJoin,
+  onSetGoal,
   style,
 }: {
   challenge: Challenge | null;
   busy: boolean;
-  onJoin: () => void;
+  onSetGoal: () => void;
   style: { width: number };
 }) {
   const theme = useTheme();
@@ -569,6 +627,9 @@ function ChallengeCard({
   const done = (challenge.completed_at ?? 0) > 0;
   const title = `${challengeYear(challenge)} Reading Challenge`;
 
+  // Tapping always opens the goal sheet — setting a goal joins implicitly if
+  // needed (mirrors nons-library's ChallengeDetail, where there's no
+  // separate "join" step for goal-type challenges, just set-goal/change-goal).
   return (
     <ThemedView
       type="backgroundElement"
@@ -577,7 +638,7 @@ function ChallengeCard({
         style,
         !hasGoal && { borderWidth: 1, borderStyle: 'dashed', borderColor: theme.backgroundSelected },
       ]}>
-      <Pressable onPress={challenge.joined ? undefined : onJoin} disabled={challenge.joined || busy} style={styles.challengeRow}>
+      <Pressable onPress={onSetGoal} disabled={busy} style={styles.challengeRow}>
         <View style={[styles.challengeIconWrap, { backgroundColor: `${NONS_PRIMARY}22` }]}>
           <SymbolView name={RIBBON_ICON} tintColor={NONS_PRIMARY} size={18} />
         </View>
@@ -596,13 +657,21 @@ function ChallengeCard({
             </>
           ) : (
             <ThemedText type="small" themeColor="textSecondary">
-              {busy ? 'Joining…' : 'Tap to join'}
+              {busy ? 'Saving…' : 'Tap to set a goal'}
             </ThemedText>
           )}
         </View>
-        {hasGoal && done && <SymbolView name={CHECK_ICON} tintColor={NONS_PRIMARY} size={16} />}
-        {!hasGoal && !busy && <SymbolView name={ARROW_RIGHT_ICON} tintColor={theme.textSecondary} size={14} />}
+        {done ? (
+          <SymbolView name={CHECK_ICON} tintColor={NONS_PRIMARY} size={16} />
+        ) : (
+          !busy && <SymbolView name={ARROW_RIGHT_ICON} tintColor={theme.textSecondary} size={14} />
+        )}
       </Pressable>
+      {hasGoal && !done && (
+        <Pressable onPress={onSetGoal} disabled={busy} hitSlop={8} style={styles.changeGoalButton}>
+          <Text style={[styles.changeGoalText, { color: NONS_PRIMARY }]}>Change goal</Text>
+        </Pressable>
+      )}
     </ThemedView>
   );
 }
@@ -765,6 +834,44 @@ const styles = StyleSheet.create({
     borderRadius: Spacing.two,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  changeGoalButton: {
+    alignSelf: 'flex-start',
+    marginTop: Spacing.two,
+  },
+  changeGoalText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  goalInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    marginTop: Spacing.three,
+  },
+  goalInput: {
+    height: 44,
+    width: 90,
+    borderRadius: Spacing.two,
+    paddingHorizontal: Spacing.two + 2,
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  goalInputUnit: {
+    fontSize: 13,
+  },
+  goalSaveButton: {
+    marginLeft: 'auto',
+    height: 44,
+    borderRadius: Spacing.two,
+    paddingHorizontal: Spacing.four,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  goalSaveButtonText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '600',
   },
   statRow: {
     flexDirection: 'row',

@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { Link } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -65,24 +66,29 @@ export function ChallengeActivityCard({
         </ThemedText>
       </View>
 
-      <Tappable scaleTo={0.97} style={[styles.tile, { borderColor: theme.backgroundSelected, backgroundColor: theme.background }]}>
-        <View style={[styles.iconWrap, { backgroundColor: `${NONS_PRIMARY}22` }]}>
-          <SymbolView name={RIBBON_ICON} tintColor={NONS_PRIMARY} size={18} />
-        </View>
-        <View style={styles.tileBody}>
-          <Text style={[styles.tileTitle, { color: theme.text }]} numberOfLines={1}>
-            {title}
-          </Text>
-          <Text style={[styles.tileEyebrow, { color: theme.textSecondary }]}>
-            {challenge.official ? 'Official' : 'Challenges'}
-          </Text>
-          {goalText && (
-            <View style={[styles.goalPill, { backgroundColor: `${NONS_PRIMARY}22` }]}>
-              <Text style={[styles.goalPillText, { color: NONS_PRIMARY }]}>{goalText}</Text>
-            </View>
-          )}
-        </View>
-      </Tappable>
+      {/* Tile links to the challenge's detail page, same as web's card. */}
+      <Link href={{ pathname: '/challenge/[uuid]', params: { uuid: challenge.uuid } }} asChild>
+        <Tappable
+          scaleTo={0.97}
+          style={StyleSheet.flatten([styles.tile, { borderColor: theme.backgroundSelected, backgroundColor: theme.background }])}>
+          <View style={[styles.iconWrap, { backgroundColor: `${NONS_PRIMARY}22` }]}>
+            <SymbolView name={RIBBON_ICON} tintColor={NONS_PRIMARY} size={18} />
+          </View>
+          <View style={styles.tileBody}>
+            <Text style={[styles.tileTitle, { color: theme.text }]} numberOfLines={1}>
+              {title}
+            </Text>
+            <Text style={[styles.tileEyebrow, { color: theme.textSecondary }]}>
+              {challenge.official ? 'Official' : 'Challenges'}
+            </Text>
+            {goalText && (
+              <View style={[styles.goalPill, { backgroundColor: `${NONS_PRIMARY}22` }]}>
+                <Text style={[styles.goalPillText, { color: NONS_PRIMARY }]}>{goalText}</Text>
+              </View>
+            )}
+          </View>
+        </Tappable>
+      </Link>
 
       <View style={[styles.footer, { borderTopColor: theme.backgroundSelected }]}>
         <Tappable onPress={() => setLiked((v) => !v)} scaleTo={0.9} style={styles.footerButton}>

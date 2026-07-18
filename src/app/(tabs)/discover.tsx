@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { Link, useRouter } from 'expo-router';
+import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -36,6 +36,8 @@ import {
   goalLabel,
   isGoalChallenge,
 } from '@/services/challengeService';
+import { ChallengeAvatarStack, type ChallengeViewer } from '@/components/challenge-avatar-stack';
+import { CreateChallengeModal } from '@/components/create-challenge-modal';
 
 const ADD_ICON = { ios: 'plus' as const, android: 'add' as const, web: 'add' as const };
 const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 'check' as const };
@@ -134,11 +136,26 @@ async function fetchItems(path: string): Promise<CatalogItem[]> {
 export default function DiscoverScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const { isAuthenticated, login } = useAuth();
+  const { isAuthenticated, login, user } = useAuth();
   const { width } = useWindowDimensions();
+  // Lets other screens deep-link straight to the Challenges tab, e.g. a
+  // "challenge_joined" feed card's tile linking to /discover?tab=challenges
+  // — read once on mount, same as an initial-tab prop.
+  const { tab: initialTab } = useLocalSearchParams<{ tab?: string }>();
 
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
-  const [pageTab, setPageTab] = useState<PageTab>('discover');
+  const [pageTab, setPageTab] = useState<PageTab>(initialTab === 'challenges' ? 'challenges' : 'discover');
+
+  // Tab screens stay mounted, so a later navigation to /discover?tab=... (the
+  // param state above only runs once, on first mount) needs its own effect
+  // to actually switch tabs when this screen is already the active one.
+  useEffect(() => {
+    // Wrapped in an IIFE, not called directly: react-hooks/set-state-in-effect
+    // flags a setState-triggering call made straight from the effect body.
+    (() => {
+      if (initialTab === 'challenges') setPageTab('challenges');
+    })();
+  }, [initialTab]);
 
   const [hero, setHero] = useState<CatalogItem[]>([]);
   const [trending, setTrending] = useState<CatalogItem[]>([]);
@@ -158,6 +175,8 @@ export default function DiscoverScreen() {
 
   const [challenges, setChallenges] = useState<Challenge[]>([]);
   const [challengesLoading, setChallengesLoading] = useState(false);
+  const [showCreateChallenge, setShowCreateChallenge] = useState(false);
+  const challengeViewer: ChallengeViewer | null = user ? { id: Number(user.id), name: user.username, avatarUrl: user.avatar } : null;
 
   const scopeType = typeFilter === 'all' ? undefined : typeFilter;
 
@@ -391,6 +410,18 @@ export default function DiscoverScreen() {
           <ScrollView
             style={styles.scroll}
             contentContainerStyle={[styles.scrollContent, { paddingBottom: BottomTabInset }]}>
+            <View style={styles.challengesHeaderRow}>
+              <ThemedText type="small" themeColor="textSecondary" style={styles.challengesSubtitle}>
+                Reading and watching goals the community is working on.
+              </ThemedText>
+              <Pressable
+                onPress={() => (isAuthenticated ? setShowCreateChallenge(true) : login())}
+                style={[styles.newChallengeButton, { backgroundColor: NONS_PRIMARY }]}>
+                <SymbolView name={ADD_ICON} tintColor="#ffffff" size={14} />
+                <Text style={styles.newChallengeButtonText}>New</Text>
+              </Pressable>
+            </View>
+
             {challengesLoading ? (
               <View style={styles.centered}>
                 <ActivityIndicator color={theme.textSecondary} />
@@ -401,10 +432,19 @@ export default function DiscoverScreen() {
                 <ThemedText themeColor="textSecondary" style={styles.centerText}>
                   No challenges yet.
                 </ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  Be the first to start one.
+                </ThemedText>
               </View>
             ) : (
               challenges.map((c) => (
-                <ChallengeRow key={c.id} challenge={c} onJoin={handleJoinChallenge} onLeave={handleLeaveChallenge} />
+                <ChallengeRow
+                  key={c.id}
+                  challenge={c}
+                  viewer={challengeViewer}
+                  onJoin={handleJoinChallenge}
+                  onLeave={handleLeaveChallenge}
+                />
               ))
             )}
           </ScrollView>
@@ -477,6 +517,16 @@ export default function DiscoverScreen() {
       {/* Full status picker sheet — used by the hero carousel and trending
           list, same pattern as search.tsx's shelf-action sheet. */}
       <StatusSheet item={sheetItem} shelfMap={shelfMap} onClose={() => setSheetItem(null)} onChange={changeStatus} />
+
+      {/* Create a community challenge — prepends the new one to the list. */}
+      <CreateChallengeModal
+        visible={showCreateChallenge}
+        onClose={() => setShowCreateChallenge(false)}
+        onSaved={(c) => {
+          setChallenges((prev) => [c, ...prev]);
+          setShowCreateChallenge(false);
+        }}
+      />
     </ThemedView>
   );
 }
@@ -1007,10 +1057,12 @@ function GenreExplorer({
 // ── One community challenge row ─────────────────────────────────────────────
 function ChallengeRow({
   challenge,
+  viewer,
   onJoin,
   onLeave,
 }: {
   challenge: Challenge;
+  viewer: ChallengeViewer | null;
   onJoin: (c: Challenge) => void;
   onLeave: (c: Challenge) => void;
 }) {
@@ -1019,16 +1071,21 @@ function ChallengeRow({
   const pct = hasProgress ? Math.min(100, Math.round(((challenge.progress ?? 0) / challenge.target!) * 100)) : 0;
   const completed = challenge.joined && (challenge.completed_at ?? 0) > 0;
   const goal = isGoalChallenge(challenge);
+  const hasGoalSet = challenge.joined && (challenge.target ?? 0) > 0;
+  const detailHref = { pathname: '/challenge/[uuid]', params: { uuid: challenge.uuid } } as const;
 
   return (
     <View style={[styles.challengeCard, { backgroundColor: theme.backgroundElement }]}>
-      <View style={styles.challengeHeaderRow}>
-        <ThemedText type="smallBold" numberOfLines={1} style={styles.challengeTitle}>
-          {challenge.title}
-        </ThemedText>
-        {challenge.official && <SymbolView name={RIBBON_ICON} tintColor={NONS_PRIMARY} size={14} />}
-        {challenge.private && <SymbolView name={LOCK_ICON} tintColor={theme.textSecondary} size={13} />}
-      </View>
+      {/* Title taps through to the detail screen, same as web's card. */}
+      <Link href={detailHref} asChild>
+        <Pressable style={styles.challengeHeaderRow}>
+          <ThemedText type="smallBold" numberOfLines={1} style={styles.challengeTitle}>
+            {challenge.title}
+          </ThemedText>
+          {challenge.official && <SymbolView name={RIBBON_ICON} tintColor={NONS_PRIMARY} size={14} />}
+          {challenge.private && <SymbolView name={LOCK_ICON} tintColor={theme.textSecondary} size={13} />}
+        </Pressable>
+      </Link>
       {challenge.creator_name && (
         <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
           by {challenge.creator_name}
@@ -1069,6 +1126,8 @@ function ChallengeRow({
         </View>
       </View>
 
+      <ChallengeAvatarStack challenge={challenge} viewer={viewer} />
+
       {hasProgress && (
         <View style={styles.challengeProgress}>
           <View style={styles.progressLabelRow}>
@@ -1090,6 +1149,20 @@ function ChallengeRow({
           <SymbolView name={CHECK_ICON} tintColor="#3ec98a" size={14} />
           <Text style={[styles.challengeActionText, { color: '#3ec98a' }]}>Completed</Text>
         </View>
+      ) : goal ? (
+        // Goal challenges set their goal on the detail screen (join is
+        // implicit there), mirroring web's card action.
+        <Link href={detailHref} asChild>
+          <Pressable
+            style={StyleSheet.flatten([
+              styles.challengeActionButton,
+              hasGoalSet ? { borderWidth: 1, borderColor: theme.backgroundSelected } : { backgroundColor: NONS_PRIMARY },
+            ])}>
+            <Text style={[styles.challengeActionText, { color: hasGoalSet ? theme.textSecondary : '#ffffff' }]}>
+              {hasGoalSet ? 'Change goal' : 'Set goal'}
+            </Text>
+          </Pressable>
+        </Link>
       ) : (
         !challenge.private && (
           <Pressable
@@ -1318,6 +1391,24 @@ const styles = StyleSheet.create({
   statusOptionText: { fontSize: 12, fontWeight: '600' },
 
   // Challenges
+  challengesHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+    marginHorizontal: Spacing.three,
+    marginBottom: Spacing.three,
+  },
+  challengesSubtitle: { flex: 1 },
+  newChallengeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+    borderRadius: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+  },
+  newChallengeButtonText: { color: '#ffffff', fontSize: 13, fontWeight: '600' },
   challengeCard: { borderRadius: Spacing.three, padding: Spacing.three, marginHorizontal: Spacing.three, marginBottom: Spacing.three, gap: Spacing.two },
   challengeHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
   challengeTitle: { flex: 1 },
