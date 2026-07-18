@@ -1302,7 +1302,7 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.one,
   },
   mediaCover: { width: '100%', height: '100%' },
-  mediaTitle: { fontSize: 12, lineHeight: 16, fontWeight: '600' },
+  mediaTitle: { fontSize: 12, lineHeight: 16, fontWeight: '600', textAlign: 'center' },
   typeBadge: {
     position: 'absolute',
     top: Spacing.one,
@@ -1360,8 +1360,8 @@ const styles = StyleSheet.create({
 
   // Curated lists / universes tiles
   listTile: { width: 160, borderRadius: Spacing.three, padding: Spacing.two, gap: 2 },
-  genreTile: { width: '48%', borderRadius: Spacing.three, padding: Spacing.two, gap: 2, marginBottom: Spacing.three },
-  tileCoversRow: { flexDirection: 'row', marginBottom: Spacing.two, height: 64, alignItems: 'flex-end' },
+  genreTile: { width: '48%', borderRadius: Spacing.three, padding: Spacing.two, gap: 2 },
+  tileCoversRow: { flexDirection: 'row', justifyContent: 'center', marginBottom: Spacing.two, height: 64, alignItems: 'flex-end' },
   tileCoverWrap: {
     width: 34,
     height: 50,
@@ -1377,8 +1377,14 @@ const styles = StyleSheet.create({
   // Genre explorer
   pillsRow: { gap: Spacing.two, paddingBottom: Spacing.three, paddingRight: Spacing.three },
   genrePill: { borderWidth: 1, borderRadius: Spacing.four, paddingHorizontal: Spacing.three, paddingVertical: Spacing.one + 2 },
-  genreGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
-  genreGridItem: { width: '31%', marginBottom: Spacing.three },
+  genreGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    columnGap: Spacing.two,
+    rowGap: Spacing.three,
+  },
+  genreGridItem: { width: '31%' },
 
   // Modal / status sheet
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' },
