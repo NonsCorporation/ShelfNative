@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ShelfStatusSheet } from '@/components/shelf-status-sheet';
 import { Tappable } from '@/components/tappable';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -474,7 +475,14 @@ export default function DiscoverScreen() {
                   onOpenSheet={setSheetItem}
                 />
 
-                <GenreExplorer genres={genres} lists={curatedLists} shelfMap={shelfMap} onQuickAdd={quickAdd} onPress={goToMedia} />
+                <GenreExplorer
+                  genres={genres}
+                  lists={curatedLists}
+                  shelfMap={shelfMap}
+                  onQuickAdd={quickAdd}
+                  onOpenSheet={setSheetItem}
+                  onPress={goToMedia}
+                />
 
                 <CuratedListsRail lists={curatedLists} />
 
@@ -490,22 +498,30 @@ export default function DiscoverScreen() {
 
                 <PeopleSpotlights creators={creators} />
 
-                <Row title="Newest additions" icon={SPARKLE_ICON} items={newest} shelfMap={shelfMap} onQuickAdd={quickAdd} onPress={goToMedia} />
+                <Row
+                  title="Newest additions"
+                  icon={SPARKLE_ICON}
+                  items={newest}
+                  shelfMap={shelfMap}
+                  onQuickAdd={quickAdd}
+                  onOpenSheet={setSheetItem}
+                  onPress={goToMedia}
+                />
 
                 {typeFilter === 'all' && (
                   <>
-                    <Row title="Newest books" items={newestBooks} shelfMap={shelfMap} onQuickAdd={quickAdd} onPress={goToMedia} />
-                    <Row title="Newest movies" items={newestMovies} shelfMap={shelfMap} onQuickAdd={quickAdd} onPress={goToMedia} />
+                    <Row title="Newest books" items={newestBooks} shelfMap={shelfMap} onQuickAdd={quickAdd} onOpenSheet={setSheetItem} onPress={goToMedia} />
+                    <Row title="Newest movies" items={newestMovies} shelfMap={shelfMap} onQuickAdd={quickAdd} onOpenSheet={setSheetItem} onPress={goToMedia} />
                   </>
                 )}
 
-                <Row title="New releases" items={newReleases} shelfMap={shelfMap} onQuickAdd={quickAdd} onPress={goToMedia} />
+                <Row title="New releases" items={newReleases} shelfMap={shelfMap} onQuickAdd={quickAdd} onOpenSheet={setSheetItem} onPress={goToMedia} />
 
                 {typeFilter === 'all' && spotlights && (
                   <>
-                    <Row title="Popular books" items={spotlights.book} shelfMap={shelfMap} onQuickAdd={quickAdd} onPress={goToMedia} />
-                    <Row title="Popular films" items={spotlights.movie} shelfMap={shelfMap} onQuickAdd={quickAdd} onPress={goToMedia} />
-                    <Row title="Popular series" items={spotlights.series} shelfMap={shelfMap} onQuickAdd={quickAdd} onPress={goToMedia} />
+                    <Row title="Popular books" items={spotlights.book} shelfMap={shelfMap} onQuickAdd={quickAdd} onOpenSheet={setSheetItem} onPress={goToMedia} />
+                    <Row title="Popular films" items={spotlights.movie} shelfMap={shelfMap} onQuickAdd={quickAdd} onOpenSheet={setSheetItem} onPress={goToMedia} />
+                    <Row title="Popular series" items={spotlights.series} shelfMap={shelfMap} onQuickAdd={quickAdd} onOpenSheet={setSheetItem} onPress={goToMedia} />
                   </>
                 )}
               </>
@@ -516,7 +532,12 @@ export default function DiscoverScreen() {
 
       {/* Full status picker sheet — used by the hero carousel and trending
           list, same pattern as search.tsx's shelf-action sheet. */}
-      <StatusSheet item={sheetItem} shelfMap={shelfMap} onClose={() => setSheetItem(null)} onChange={changeStatus} />
+      <ShelfStatusSheet
+        item={sheetItem}
+        status={sheetItem ? shelfMap.get(sheetItem.id) ?? null : null}
+        onClose={() => setSheetItem(null)}
+        onChangeStatus={changeStatus}
+      />
 
       {/* Create a community challenge — prepends the new one to the list. */}
       <CreateChallengeModal
@@ -528,58 +549,6 @@ export default function DiscoverScreen() {
         }}
       />
     </ThemedView>
-  );
-}
-
-// ── Status picker sheet (want to/reading/finished/dnf) ─────────────────────
-function StatusSheet({
-  item,
-  shelfMap,
-  onClose,
-  onChange,
-}: {
-  item: CatalogItem | null;
-  shelfMap: Map<number, ShelfStatus>;
-  onClose: () => void;
-  onChange: (item: CatalogItem, status: ShelfStatus) => void;
-}) {
-  const theme = useTheme();
-  if (!item) return null;
-  const current = shelfMap.get(item.id) ?? null;
-  return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      <Pressable style={styles.modalBackdrop} onPress={onClose} />
-      <SafeAreaView style={styles.sheetWrap} edges={['bottom']} pointerEvents="box-none">
-        <ThemedView type="backgroundElement" style={styles.sheet}>
-          <View style={styles.sheetHeader}>
-            <ThemedText type="smallBold" numberOfLines={1} style={styles.sheetTitle}>
-              {item.title}
-            </ThemedText>
-            <Pressable onPress={onClose} hitSlop={8}>
-              <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={18} />
-            </Pressable>
-          </View>
-          <View style={styles.statusOptionsRow}>
-            {STATUS_ORDER.map((status) => {
-              const color = STATUS_COLOR[status];
-              const isCurrent = current === status;
-              return (
-                <Pressable
-                  key={status}
-                  onPress={() => onChange(item, status)}
-                  style={[
-                    styles.statusOption,
-                    { borderColor: color, backgroundColor: isCurrent ? `${color}26` : 'transparent' },
-                  ]}>
-                  {isCurrent && <SymbolView name={CHECK_ICON} tintColor={color} size={12} />}
-                  <Text style={[styles.statusOptionText, { color }]}>{shelfOptionLabel(status, item.type === 'book')}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </ThemedView>
-      </SafeAreaView>
-    </View>
   );
 }
 
@@ -692,6 +661,7 @@ function Row({
   items,
   shelfMap,
   onQuickAdd,
+  onOpenSheet,
   onPress,
 }: {
   title: string;
@@ -699,6 +669,7 @@ function Row({
   items: CatalogItem[];
   shelfMap: Map<number, ShelfStatus>;
   onQuickAdd: (item: CatalogItem) => void;
+  onOpenSheet: (item: CatalogItem) => void;
   onPress: (id: number) => void;
 }) {
   const theme = useTheme();
@@ -724,7 +695,8 @@ function Row({
                 <Tappable
                   onPress={(e) => {
                     e.stopPropagation();
-                    if (!inLibrary) onQuickAdd(it);
+                    if (inLibrary) onOpenSheet(it);
+                    else onQuickAdd(it);
                   }}
                   scaleTo={0.85}
                   style={[
@@ -935,12 +907,14 @@ function GenreExplorer({
   lists,
   shelfMap,
   onQuickAdd,
+  onOpenSheet,
   onPress,
 }: {
   genres: DiscoverGenre[];
   lists: CuratedListEntry[];
   shelfMap: Map<number, ShelfStatus>;
   onQuickAdd: (item: CatalogItem) => void;
+  onOpenSheet: (item: CatalogItem) => void;
   onPress: (id: number) => void;
 }) {
   const theme = useTheme();
@@ -993,7 +967,8 @@ function GenreExplorer({
                     <Tappable
                       onPress={(e) => {
                         e.stopPropagation();
-                        if (!inLibrary) onQuickAdd(it);
+                        if (inLibrary) onOpenSheet(it);
+                        else onQuickAdd(it);
                       }}
                       scaleTo={0.85}
                       style={[
@@ -1385,16 +1360,6 @@ const styles = StyleSheet.create({
     rowGap: Spacing.three,
   },
   genreGridItem: { width: '31%' },
-
-  // Modal / status sheet
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' },
-  sheetWrap: { position: 'absolute', left: 0, right: 0, bottom: 0 },
-  sheet: { borderTopLeftRadius: Spacing.four, borderTopRightRadius: Spacing.four, paddingTop: Spacing.three, paddingHorizontal: Spacing.four, paddingBottom: Spacing.four },
-  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.three, marginBottom: Spacing.three },
-  sheetTitle: { flex: 1 },
-  statusOptionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
-  statusOption: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one, borderRadius: Spacing.four, borderWidth: 1, paddingHorizontal: Spacing.three, paddingVertical: Spacing.one + 2 },
-  statusOptionText: { fontSize: 12, fontWeight: '600' },
 
   // Challenges
   challengesHeaderRow: {

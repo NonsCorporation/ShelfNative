@@ -2,9 +2,10 @@ import { Image } from 'expo-image';
 import { Link, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ShelfStatusSheet } from '@/components/shelf-status-sheet';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
@@ -14,9 +15,7 @@ import { creatorLine, MediaType, NONS_PRIMARY, shelfOptionLabel, ShelfStatus, ST
 
 const BACK_ICON = { ios: 'chevron.left' as const, android: 'arrow_back' as const, web: 'arrow_back' as const };
 const ADD_ICON = { ios: 'plus' as const, android: 'add' as const, web: 'add' as const };
-const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 'check' as const };
 const CHEVRON_DOWN_ICON = { ios: 'chevron.down' as const, android: 'expand_more' as const, web: 'expand_more' as const };
-const CLOSE_ICON = { ios: 'xmark' as const, android: 'close' as const, web: 'close' as const };
 const SEARCH_ICON = { ios: 'magnifyingglass' as const, android: 'search' as const, web: 'search' as const };
 const PEOPLE_ICON = { ios: 'person.2' as const, android: 'people_outline' as const, web: 'people_outline' as const };
 const PERSON_ICON = { ios: 'person.fill' as const, android: 'person' as const, web: 'person' as const };
@@ -38,12 +37,6 @@ interface CatalogItem {
   popularity?: number;
 }
 
-interface Collection {
-  id: number;
-  name: string;
-  count: number;
-}
-
 // Mirrors nons-library-server's person_repository.PersonSummary JSON — same
 // shape catalogService.ts's PersonHit carries on web.
 interface PersonHit {
@@ -55,7 +48,6 @@ interface PersonHit {
 }
 
 type Filter = 'all' | MediaType;
-const STATUS_ORDER: ShelfStatus[] = ['wishlist', 'active', 'done', 'dnf'];
 
 // How many more results to ask external sources for per "Load more" tap —
 // mirrors nons-library's Search.tsx BATCH.
@@ -153,98 +145,23 @@ export default function SearchScreen() {
     })();
   }, []);
 
-  // The shelf-action sheet — same status + collections picker as
-  // media/[id].tsx's ShelfStatusBar sheet, scoped to whichever result the
-  // user tapped the status pill on.
+  // The shelf-action sheet (status + collections) — scoped to whichever
+  // result the user tapped the status pill on.
   const [sheetItem, setSheetItem] = useState<CatalogItem | null>(null);
-  const [collections, setCollections] = useState<Collection[]>([]);
-  const [itemCollectionIds, setItemCollectionIds] = useState<number[]>([]);
-  const [creatingCollection, setCreatingCollection] = useState(false);
-  const [newCollectionName, setNewCollectionName] = useState('');
 
-  const openShelfSheet = useCallback(async (item: CatalogItem) => {
-    setSheetItem(item);
-    setCreatingCollection(false);
-    setNewCollectionName('');
+  const changeStatus = useCallback(async (item: CatalogItem, status: ShelfStatus) => {
+    setShelfMap((prev) => new Map(prev).set(item.id, status));
+    setSheetItem(null);
     try {
-      const [collectionsRes, itemColsRes] = await Promise.all([
-        libraryFetch('/api/collections'),
-        libraryFetch(`/api/shelf/${item.id}/collections`),
-      ]);
-      setCollections(collectionsRes.ok ? (await collectionsRes.json()).collections ?? [] : []);
-      setItemCollectionIds(itemColsRes.ok ? (await itemColsRes.json()).collection_ids ?? [] : []);
-    } catch {
-      setCollections([]);
-      setItemCollectionIds([]);
-    }
-  }, []);
-
-  const changeStatus = useCallback(
-    async (status: ShelfStatus) => {
-      if (!sheetItem) return;
-      const itemId = sheetItem.id;
-      setShelfMap((prev) => new Map(prev).set(itemId, status));
-      setSheetItem(null);
-      try {
-        await libraryFetch(`/api/shelf/${itemId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status }),
-        });
-      } catch {
-        // best-effort — a refresh would show the true saved state
-      }
-    },
-    [sheetItem]
-  );
-
-  const toggleCollection = useCallback(
-    async (collectionId: number) => {
-      if (!sheetItem) return;
-      const next = itemCollectionIds.includes(collectionId)
-        ? itemCollectionIds.filter((cid) => cid !== collectionId)
-        : [...itemCollectionIds, collectionId];
-      setItemCollectionIds(next);
-      try {
-        await libraryFetch(`/api/shelf/${sheetItem.id}/collections`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ collection_ids: next }),
-        });
-      } catch {
-        // best-effort
-      }
-    },
-    [sheetItem, itemCollectionIds]
-  );
-
-  const createCollection = useCallback(async () => {
-    const name = newCollectionName.trim();
-    if (!name || !sheetItem) return;
-    try {
-      const res = await libraryFetch('/api/collections', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name }),
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      const collection: Collection = data.collection;
-      setCollections((prev) => [...prev, collection]);
-      setNewCollectionName('');
-      setCreatingCollection(false);
-
-      const next = [...itemCollectionIds, collection.id];
-      setItemCollectionIds(next);
-      await libraryFetch(`/api/shelf/${sheetItem.id}/collections`, {
+      await libraryFetch(`/api/shelf/${item.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ collection_ids: next }),
+        body: JSON.stringify({ status }),
       });
     } catch {
-      // best-effort
+      // best-effort — a refresh would show the true saved state
     }
-  }, [newCollectionName, sheetItem, itemCollectionIds]);
+  }, []);
 
   useEffect(() => {
     if (!query) {
@@ -514,7 +431,7 @@ export default function SearchScreen() {
                       tapping it opens the same status+collections sheet,
                       rather than immediately adding as "wishlist". */}
                   <Pressable
-                    onPress={() => openShelfSheet(item)}
+                    onPress={() => setSheetItem(item)}
                     style={[styles.statusPill, { borderColor: status ? STATUS_COLOR[status] : theme.backgroundSelected }]}>
                     {!status && <SymbolView name={ADD_ICON} tintColor={theme.textSecondary} size={12} />}
                     <Text
@@ -535,108 +452,12 @@ export default function SearchScreen() {
         )}
       </SafeAreaView>
 
-      {/* Shelf-action sheet — status + collections, identical pattern to
-          media/[id].tsx's ShelfStatusBar sheet. */}
-      <Modal visible={!!sheetItem} transparent animationType="slide" onRequestClose={() => setSheetItem(null)}>
-        <Pressable style={styles.modalBackdrop} onPress={() => setSheetItem(null)} />
-        <SafeAreaView style={styles.sheetWrap} edges={['bottom']} pointerEvents="box-none">
-          <ThemedView type="backgroundElement" style={styles.sheet}>
-            <View style={styles.sheetHeader}>
-              <ThemedText type="smallBold" numberOfLines={1} style={styles.sheetTitle}>
-                {sheetItem?.title}
-              </ThemedText>
-              <Pressable onPress={() => setSheetItem(null)} hitSlop={8}>
-                <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={18} />
-              </Pressable>
-            </View>
-
-            <View style={styles.statusOptionsRow}>
-              {STATUS_ORDER.map((status) => {
-                const color = STATUS_COLOR[status];
-                const isCurrent = sheetItem ? shelfMap.get(sheetItem.id) === status : false;
-                return (
-                  <Pressable
-                    key={status}
-                    onPress={() => changeStatus(status)}
-                    style={[
-                      styles.statusOption,
-                      { borderColor: color, backgroundColor: isCurrent ? `${color}26` : 'transparent' },
-                    ]}>
-                    {isCurrent && <SymbolView name={CHECK_ICON} tintColor={color} size={12} />}
-                    <Text style={[styles.statusOptionText, { color }]}>
-                      {shelfOptionLabel(status, sheetItem?.type === 'book')}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <View style={[styles.sheetDivider, { backgroundColor: theme.backgroundSelected }]} />
-
-            <ThemedText type="small" themeColor="textSecondary" style={styles.collectionsLabel}>
-              Collections
-            </ThemedText>
-
-            {collections.length === 0 && !creatingCollection ? (
-              <ThemedText type="small" themeColor="textSecondary">
-                No collections yet
-              </ThemedText>
-            ) : (
-              <View style={styles.collectionsRow}>
-                {collections.map((col) => {
-                  const on = itemCollectionIds.includes(col.id);
-                  return (
-                    <Pressable
-                      key={col.id}
-                      onPress={() => toggleCollection(col.id)}
-                      style={[
-                        styles.collectionChip,
-                        on
-                          ? { backgroundColor: `${NONS_PRIMARY}33`, borderColor: 'transparent' }
-                          : { borderColor: theme.backgroundElement },
-                      ]}>
-                      <SymbolView name={on ? CHECK_ICON : ADD_ICON} tintColor={on ? NONS_PRIMARY : theme.textSecondary} size={12} />
-                      <Text style={[styles.collectionChipText, { color: on ? NONS_PRIMARY : theme.textSecondary }]}>
-                        {col.name}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            )}
-
-            {creatingCollection ? (
-              <View style={styles.newCollectionRow}>
-                <TextInput
-                  value={newCollectionName}
-                  onChangeText={setNewCollectionName}
-                  placeholder="Collection name"
-                  placeholderTextColor={theme.textSecondary}
-                  autoFocus
-                  onSubmitEditing={createCollection}
-                  style={[styles.newCollectionInput, { backgroundColor: theme.background, color: theme.text }]}
-                />
-                <Pressable onPress={createCollection} disabled={!newCollectionName.trim()}>
-                  <Text style={[styles.newCollectionCreateText, { opacity: newCollectionName.trim() ? 1 : 0.4 }]}>Create</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    setCreatingCollection(false);
-                    setNewCollectionName('');
-                  }}
-                  hitSlop={8}>
-                  <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={16} />
-                </Pressable>
-              </View>
-            ) : (
-              <Pressable onPress={() => setCreatingCollection(true)} style={styles.newCollectionButton}>
-                <SymbolView name={ADD_ICON} tintColor={theme.textSecondary} size={13} />
-                <Text style={[styles.newCollectionButtonText, { color: theme.textSecondary }]}>New collection</Text>
-              </Pressable>
-            )}
-          </ThemedView>
-        </SafeAreaView>
-      </Modal>
+      <ShelfStatusSheet
+        item={sheetItem}
+        status={sheetItem ? shelfMap.get(sheetItem.id) ?? null : null}
+        onClose={() => setSheetItem(null)}
+        onChangeStatus={changeStatus}
+      />
     </ThemedView>
   );
 }
@@ -830,103 +651,5 @@ const styles = StyleSheet.create({
   loadMoreText: {
     fontSize: 13,
     fontWeight: '600',
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-  },
-  sheetWrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-  },
-  sheet: {
-    borderTopLeftRadius: Spacing.four,
-    borderTopRightRadius: Spacing.four,
-    paddingTop: Spacing.three,
-    paddingHorizontal: Spacing.four,
-    paddingBottom: Spacing.four,
-  },
-  sheetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.three,
-    marginBottom: Spacing.three,
-  },
-  sheetTitle: {
-    flex: 1,
-  },
-  statusOptionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.two,
-  },
-  statusOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.one,
-    borderRadius: Spacing.four,
-    borderWidth: 1,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.one + 2,
-  },
-  statusOptionText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  sheetDivider: {
-    height: 1,
-    marginVertical: Spacing.three,
-  },
-  collectionsLabel: {
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: Spacing.two,
-  },
-  collectionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.two,
-  },
-  collectionChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.one,
-    borderRadius: Spacing.four,
-    borderWidth: 1,
-    paddingHorizontal: Spacing.two + 2,
-    paddingVertical: Spacing.one,
-  },
-  collectionChipText: {
-    fontSize: 12,
-  },
-  newCollectionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    marginTop: Spacing.two,
-  },
-  newCollectionInput: {
-    flex: 1,
-    borderRadius: Spacing.two,
-    paddingHorizontal: Spacing.two + 2,
-    paddingVertical: Spacing.one + 2,
-    fontSize: 13,
-  },
-  newCollectionCreateText: {
-    color: NONS_PRIMARY,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  newCollectionButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.one,
-    marginTop: Spacing.two,
-  },
-  newCollectionButtonText: {
-    fontSize: 12,
   },
 });
