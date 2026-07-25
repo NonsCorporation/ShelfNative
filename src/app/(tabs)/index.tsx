@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { Link, useRouter } from 'expo-router';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
-import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -23,12 +23,12 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/contexts/auth-context';
-import { useCollections } from '@/contexts/collection-context';
+import { subtreeIds, useCollections } from '@/contexts/collection-context';
 import { useLists } from '@/contexts/list-context';
 import { useTheme } from '@/hooks/use-theme';
 import { libraryFetch } from '@/lib/api';
 import { creatorLine, MediaType, NONS_PRIMARY, ShelfStatus, STATUS_COLOR, statusLabel, TYPE_SYMBOL } from '@/lib/media';
-import { Collection } from '@/services/collectionService';
+import { Collection, collectionService } from '@/services/collectionService';
 
 type SortKey = 'added' | 'rating' | 'title' | 'year' | 'finished' | 'activity';
 type SortDir = 'asc' | 'desc';
@@ -125,9 +125,12 @@ const RATING_STAR_ICON = { ios: 'star.fill' as const, android: 'star_rate' as co
 
 // Sort control icons, matching nons-library's sort button + BsSortUp/BsSortDown.
 const CHEVRON_DOWN_ICON = { ios: 'chevron.down' as const, android: 'expand_more' as const, web: 'expand_more' as const };
+const CHEVRON_UP_ICON = { ios: 'chevron.up' as const, android: 'expand_less' as const, web: 'expand_less' as const };
 const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 'check' as const };
 const SORT_ASC_ICON = { ios: 'arrow.up' as const, android: 'arrow_upward' as const, web: 'arrow_upward' as const };
 const SORT_DESC_ICON = { ios: 'arrow.down' as const, android: 'arrow_downward' as const, web: 'arrow_downward' as const };
+const CHECKBOX_ON_ICON = { ios: 'checkmark.square.fill' as const, android: 'check_box' as const, web: 'check_box' as const };
+const CHECKBOX_OFF_ICON = { ios: 'square' as const, android: 'check_box_outline_blank' as const, web: 'check_box_outline_blank' as const };
 
 // Matches nons-library's grid/list view toggle (IoGridOutline/IoListOutline).
 const GRID_VIEW_ICON = { ios: 'square.grid.2x2' as const, android: 'grid_view' as const, web: 'grid_view' as const };
@@ -356,14 +359,171 @@ function ListCard({
 
 // wrap: lays chips out over multiple lines instead of horizontal scroll —
 // used for the Shelf row, since "Did not finish" pushes it past one line.
-function FilterRow({ children, wrap = false }: { children: ReactNode; wrap?: boolean }) {
+// indent: left padding for a nested collection row (see CollectionChipRow) —
+// how deep in the folder tree this row's chips sit.
+function FilterRow({ children, wrap = false, indent = 0 }: { children: ReactNode; wrap?: boolean; indent?: number }) {
   if (wrap) {
-    return <View style={styles.chipWrapRow}>{children}</View>;
+    return <View style={[styles.chipWrapRow, indent > 0 && { paddingLeft: indent }]}>{children}</View>;
   }
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={[styles.chipRow, indent > 0 && { paddingLeft: indent }]}>
       {children}
     </ScrollView>
+  );
+}
+
+// ── Collection folder tree (chip rows) ───────────────────────────────────────
+
+type ColNode = Collection & { children: ColNode[] };
+
+// Builds a folder tree out of a flat collection list. A collection whose
+// parent_id isn't present in `cols` surfaces as a root itself, rather than
+// disappearing. Port of nons-library's Library.tsx buildCollectionTree.
+function buildCollectionTree(cols: Collection[]): ColNode[] {
+  const byId = new Map<number, ColNode>();
+  cols.forEach((c) => byId.set(c.id, { ...c, children: [] }));
+  const roots: ColNode[] = [];
+  byId.forEach((node) => {
+    const parent = node.parent_id != null ? byId.get(node.parent_id) : undefined;
+    if (parent) parent.children.push(node);
+    else roots.push(node);
+  });
+  return roots;
+}
+
+// Pre-order (parent, then its children) flattening of a collection tree, each
+// entry carrying its depth — used by the new-collection modal's parent
+// picker, which shows the whole tree at once (indented) rather than requiring
+// expand taps, since picking a destination benefits from seeing every option
+// up front.
+function flattenCollectionTree(nodes: ColNode[], depth = 0): { node: ColNode; depth: number }[] {
+  const out: { node: ColNode; depth: number }[] = [];
+  for (const node of nodes) {
+    out.push({ node, depth });
+    out.push(...flattenCollectionTree(node.children, depth + 1));
+  }
+  return out;
+}
+
+// One nested level of the collection tree: a chip row for `nodes`, plus — for
+// any of them that's expanded — its own children row directly underneath,
+// indented one step further. Tapping a chip's body selects it as the filter
+// (same as before); a separate chevron (only shown when it has children)
+// toggles that row's visibility, so subfolders are reachable without
+// cluttering the flat chip list nesting used to rely on ("↳" markers) when
+// there was nowhere to actually show them.
+function CollectionChipRow({
+  nodes,
+  depth,
+  activeId,
+  expandedIds,
+  onToggleExpand,
+  onSelect,
+  onManage,
+  theme,
+}: {
+  nodes: ColNode[];
+  depth: number;
+  activeId: number | null;
+  expandedIds: Set<number>;
+  onToggleExpand: (id: number) => void;
+  onSelect: (id: number) => void;
+  onManage: (col: Collection) => void;
+  theme: ReturnType<typeof useTheme>;
+}) {
+  return (
+    <>
+      <FilterRow indent={depth * Spacing.four}>
+        {nodes.map((node) => {
+          const hasChildren = node.children.length > 0;
+          const expanded = expandedIds.has(node.id);
+          return (
+            <Chip
+              key={node.id}
+              label={node.name}
+              count={node.count}
+              selected={activeId === node.id}
+              onPress={() => onSelect(node.id)}
+              leading={
+                <SymbolView
+                  name={FOLDER_ICON}
+                  tintColor={activeId === node.id ? theme.text : theme.textSecondary}
+                  size={13}
+                />
+              }
+              trailing={
+                <>
+                  {hasChildren && (
+                    <Pressable onPress={() => onToggleExpand(node.id)} hitSlop={8} style={styles.chipExpandButton}>
+                      <SymbolView
+                        name={expanded ? CHEVRON_UP_ICON : CHEVRON_DOWN_ICON}
+                        tintColor={theme.textSecondary}
+                        size={11}
+                      />
+                    </Pressable>
+                  )}
+                  <Pressable onPress={() => onManage(node)} hitSlop={8} style={styles.chipGear}>
+                    <SymbolView name={SETTINGS_ICON} tintColor={theme.textSecondary} size={12} />
+                  </Pressable>
+                </>
+              }
+            />
+          );
+        })}
+      </FilterRow>
+      {nodes.map(
+        (node) =>
+          expandedIds.has(node.id) &&
+          node.children.length > 0 && (
+            <CollectionChipRow
+              key={node.id}
+              nodes={node.children}
+              depth={depth + 1}
+              activeId={activeId}
+              expandedIds={expandedIds}
+              onToggleExpand={onToggleExpand}
+              onSelect={onSelect}
+              onManage={onManage}
+              theme={theme}
+            />
+          )
+      )}
+    </>
+  );
+}
+
+// A labelled checkbox row for the manage sheet's "Move items" options. Port
+// of nons-library's CollectionSettingsModal Checkbox.
+function Checkbox({
+  checked,
+  onChange,
+  disabled = false,
+  label,
+  theme,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  disabled?: boolean;
+  label: ReactNode;
+  theme: ReturnType<typeof useTheme>;
+}) {
+  return (
+    <Pressable
+      onPress={() => !disabled && onChange(!checked)}
+      disabled={disabled}
+      style={[styles.checkboxRow, { borderColor: theme.backgroundSelected, opacity: disabled ? 0.4 : 1 }]}>
+      <SymbolView
+        name={checked ? CHECKBOX_ON_ICON : CHECKBOX_OFF_ICON}
+        tintColor={checked ? NONS_PRIMARY : theme.textSecondary}
+        size={18}
+      />
+      <ThemedText type="small" style={styles.checkboxLabel}>
+        {label}
+      </ThemedText>
+    </Pressable>
   );
 }
 
@@ -387,7 +547,8 @@ export default function LibraryScreen() {
   const [items, setItems] = useState<ShelfItem[] | null>(null);
   const [total, setTotal] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
-  const { collections, createCollection, renameCollection, deleteCollection } = useCollections();
+  const { collections, createCollection, renameCollection, moveCollection, deleteCollection, refresh: refreshCollections } =
+    useCollections();
   const { lists, createList } = useLists();
   const [ratings, setRatings] = useState<Map<number, RatingInfo>>(new Map());
   const [progressMap, setProgressMap] = useState<Map<number, ItemProgress>>(new Map());
@@ -413,36 +574,90 @@ export default function LibraryScreen() {
   const [ratedOnly, setRatedOnly] = useState(false);
   const [reviewedOnly, setReviewedOnly] = useState(false);
   const [collectionId, setCollectionId] = useState<number | null>(null);
+  // Which top-level (and, recursively, nested) collections currently show
+  // their children row underneath — see CollectionChipRow.
+  const [expandedCollectionIds, setExpandedCollectionIds] = useState<Set<number>>(new Set());
+  const toggleCollectionExpanded = useCallback((id: number) => {
+    setExpandedCollectionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+  const collectionTree = useMemo(() => buildCollectionTree(collections), [collections]);
+  const flattenedCollectionTree = useMemo(() => flattenCollectionTree(collectionTree), [collectionTree]);
   const [sortKey, setSortKey] = useState<SortKey>('activity');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [view, setView] = useState<'grid' | 'list'>('grid');
 
   // Create/manage flows for Collections and Lists — mirrors nons-library's
-  // Library.tsx sidebar (inline "+ new" row that turns into a text input,
-  // and a settings sheet for rename/delete opened per collection/list).
-  const [creatingCollection, setCreatingCollection] = useState(false);
+  // Library.tsx sidebar (a settings sheet for rename/delete opened per
+  // collection/list). Unlike web (which only lets you nest a collection by
+  // reparenting it after creation — subcollections are desktop-tree-only
+  // there), creating one here opens a proper modal with a folder-tree parent
+  // picker, so nesting can happen right at creation time on mobile too.
+  const [newCollectionModalOpen, setNewCollectionModalOpen] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState('');
+  const [newCollectionParentId, setNewCollectionParentId] = useState<number | null>(null);
+  const [newCollectionBusy, setNewCollectionBusy] = useState(false);
+  const [newCollectionError, setNewCollectionError] = useState<string | null>(null);
   const [managingCollection, setManagingCollection] = useState<Collection | null>(null);
   const [collectionRenameValue, setCollectionRenameValue] = useState('');
   const [collectionBusy, setCollectionBusy] = useState(false);
   const [confirmDeleteCollection, setConfirmDeleteCollection] = useState(false);
+  // Folder (nesting) — where the managed collection sits in the tree. Mirrors
+  // nons-library's CollectionSettingsModal "Move folder"/"Flatten" (minus its
+  // desktop-only per-row "new subcollection" tree action, which has no mobile
+  // equivalent on web either — nesting there happens by reparenting an
+  // existing top-level collection, same as here).
+  const [parentPickerOpen, setParentPickerOpen] = useState(false);
+  const [folderBusy, setFolderBusy] = useState(false);
+  const [folderError, setFolderError] = useState<string | null>(null);
+
+  // Move items — bulk-moves everything in the managed collection to another
+  // one (existing or brand new), optionally removing/deleting the source
+  // collection after. Port of nons-library's CollectionSettingsModal "Move
+  // all items" section. `manageItems` is a dedicated fetch (not the possibly
+  // filtered `items` list above) so the count/mutation is correct regardless
+  // of whatever shelf filters happen to be active while the sheet is open.
+  const [manageItems, setManageItems] = useState<{ media_id: number; collection_ids?: number[] }[] | null>(null);
+  const [moveMode, setMoveMode] = useState<'existing' | 'new'>('existing');
+  const [targetColId, setTargetColId] = useState<number | null>(null);
+  const [newMoveColName, setNewMoveColName] = useState('');
+  const [removeAfterMove, setRemoveAfterMove] = useState(true);
+  const [deleteAfterMove, setDeleteAfterMove] = useState(false);
+  const [moveBusy, setMoveBusy] = useState(false);
+  const [moveError, setMoveError] = useState<string | null>(null);
 
   const [creatingList, setCreatingList] = useState(false);
   const [newListTitle, setNewListTitle] = useState('');
 
+  const openNewCollectionModal = useCallback(() => {
+    setNewCollectionName('');
+    setNewCollectionParentId(null);
+    setNewCollectionError(null);
+    setNewCollectionModalOpen(true);
+  }, []);
+
   const commitCreateCollection = useCallback(async () => {
     const name = newCollectionName.trim();
-    setNewCollectionName('');
-    setCreatingCollection(false);
-    if (!name) return;
-    try {
-      await createCollection(name);
-    } catch {
-      // Optimistic UI already reverted by clearing the input above; nothing
-      // else to roll back since the chip list only grows on success.
+    if (!name) {
+      setNewCollectionError('Enter a name');
+      return;
     }
-  }, [newCollectionName, createCollection]);
+    setNewCollectionError(null);
+    setNewCollectionBusy(true);
+    try {
+      await createCollection(name, newCollectionParentId);
+      setNewCollectionModalOpen(false);
+    } catch (e) {
+      setNewCollectionError(e instanceof Error ? e.message : 'Failed to create collection');
+    } finally {
+      setNewCollectionBusy(false);
+    }
+  }, [newCollectionName, newCollectionParentId, createCollection]);
 
   const commitCreateList = useCallback(async () => {
     const title = newListTitle.trim();
@@ -461,6 +676,15 @@ export default function LibraryScreen() {
     setManagingCollection(col);
     setCollectionRenameValue(col.name);
     setConfirmDeleteCollection(false);
+    setParentPickerOpen(false);
+    setFolderError(null);
+    setManageItems(null);
+    setMoveMode('existing');
+    setTargetColId(null);
+    setNewMoveColName('');
+    setRemoveAfterMove(true);
+    setDeleteAfterMove(false);
+    setMoveError(null);
   }, []);
 
   const commitRenameCollection = useCallback(async () => {
@@ -480,6 +704,97 @@ export default function LibraryScreen() {
       setCollectionBusy(false);
     }
   }, [managingCollection, collectionRenameValue, renameCollection]);
+
+  // Reparents the managed collection itself — nests it under parentId, or
+  // moves it to top-level when parentId is null. Port of nons-library's
+  // CollectionSettingsModal handleMoveFolder.
+  const handleMoveFolder = useCallback(
+    async (parentId: number | null) => {
+      if (!managingCollection || parentId === managingCollection.parent_id) return;
+      setFolderError(null);
+      setFolderBusy(true);
+      try {
+        await moveCollection(managingCollection.id, parentId);
+        setManagingCollection((prev) => (prev ? { ...prev, parent_id: parentId } : prev));
+        setParentPickerOpen(false);
+      } catch (e) {
+        setFolderError(e instanceof Error ? e.message : 'Failed to move folder');
+      } finally {
+        setFolderBusy(false);
+      }
+    },
+    [managingCollection, moveCollection]
+  );
+
+  // Un-nests every direct sub-collection by one level (promotes them to the
+  // managed collection's own parent, or top-level). Non-destructive — nothing
+  // is deleted, items and sub-collections keep everything they had. Port of
+  // nons-library's CollectionSettingsModal handleFlatten.
+  const handleFlatten = useCallback(async () => {
+    if (!managingCollection) return;
+    const children = collections.filter((c) => c.parent_id === managingCollection.id);
+    if (children.length === 0) return;
+    setFolderError(null);
+    setFolderBusy(true);
+    try {
+      await Promise.all(children.map((c) => moveCollection(c.id, managingCollection.parent_id)));
+    } catch (e) {
+      setFolderError(e instanceof Error ? e.message : 'Failed to flatten');
+    } finally {
+      setFolderBusy(false);
+    }
+  }, [managingCollection, collections, moveCollection]);
+
+  // Derived tree info for the manage sheet's Folder section — parent-picker
+  // candidates (own subtree excluded, a cycle would be rejected server-side
+  // anyway), direct children (for the Flatten action), the current parent's
+  // display name, "Move items" target candidates (any other collection, its
+  // own subtree included — unrelated to the folder-nesting concern above),
+  // and how many descendants Delete would also cascade-remove.
+  const managingCollectionInfo = useMemo(() => {
+    if (!managingCollection) return null;
+    const ownSubtree = new Set(subtreeIds(collections, managingCollection.id));
+    return {
+      parentCandidates: collections.filter((c) => !ownSubtree.has(c.id)),
+      children: collections.filter((c) => c.parent_id === managingCollection.id),
+      currentParent:
+        managingCollection.parent_id != null
+          ? (collections.find((c) => c.id === managingCollection.parent_id) ?? null)
+          : null,
+      descendantCount: ownSubtree.size - 1,
+      others: collections.filter((c) => c.id !== managingCollection.id),
+    };
+  }, [managingCollection, collections]);
+
+  // Fetches the managed collection's own items (media_id + their current
+  // collection memberships) — a dedicated call rather than reusing the
+  // (possibly filtered) `items` list above, so "Move items" sees every item
+  // actually in the collection regardless of whatever shelf filters happen
+  // to be active while the sheet is open. `openManageCollection` already
+  // resets `manageItems` to null on open/close, so this only needs to run
+  // (and populate it) while a collection is actually being managed.
+  useEffect(() => {
+    if (!managingCollection) return;
+    let cancelled = false;
+    libraryFetch(`/api/shelf?collection_id=${managingCollection.id}&limit=500`)
+      .then((res) => (res.ok ? res.json() : { items: [] }))
+      .then((data) => {
+        if (cancelled) return;
+        const list = (data.items ?? []) as { media_id: number; collection_ids?: number[] }[];
+        setManageItems(list.map((it) => ({ media_id: it.media_id, collection_ids: it.collection_ids })));
+      })
+      .catch(() => {
+        if (!cancelled) setManageItems([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Deliberately keyed by id only — refetching on every managingCollection
+    // reference change (e.g. the optimistic parent_id update from a folder
+    // move) would be wasted, since this collection's own item membership
+    // didn't change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [managingCollection?.id]);
 
   const confirmDeleteCollectionNow = useCallback(async () => {
     if (!managingCollection) return;
@@ -563,6 +878,77 @@ export default function LibraryScreen() {
       setError("Couldn't load your library");
     }
   }, [buildShelfParams]);
+
+  // Moves every item in the managed collection to another one (existing or
+  // brand new), then optionally removes/deletes the source collection. Port
+  // of nons-library's CollectionSettingsModal handleMoveAll. `targetColId`
+  // is null until the user actively picks a target, so this falls back to
+  // the first other collection — same default the picker itself highlights
+  // (see `effectiveTargetColId` near the render below) — rather than
+  // pre-selecting it via a setState-in-effect.
+  const handleMoveAll = useCallback(async () => {
+    if (!managingCollection || !manageItems) return;
+    setMoveError(null);
+    setMoveBusy(true);
+    try {
+      let targetId: number | null = null;
+
+      if (manageItems.length > 0) {
+        if (moveMode === 'new') {
+          const colName = newMoveColName.trim();
+          if (!colName) {
+            setMoveError('Enter a name for the new collection');
+            setMoveBusy(false);
+            return;
+          }
+          const col = await createCollection(colName);
+          targetId = col.id;
+        } else {
+          const others = collections.filter((c) => c.id !== managingCollection.id);
+          const effectiveTargetColId = targetColId ?? others[0]?.id ?? null;
+          if (!effectiveTargetColId) {
+            setMoveError('Select a target collection');
+            setMoveBusy(false);
+            return;
+          }
+          targetId = effectiveTargetColId;
+        }
+
+        await Promise.all(
+          manageItems.map((it) => {
+            const current = it.collection_ids ?? [];
+            const withTarget = Array.from(new Set([...current, targetId!]));
+            const final = removeAfterMove ? withTarget.filter((id) => id !== managingCollection.id) : withTarget;
+            return collectionService.setItemCollections(it.media_id, final);
+          })
+        );
+      }
+
+      if (removeAfterMove && deleteAfterMove) {
+        await deleteCollection(managingCollection.id);
+      }
+
+      await Promise.all([refreshCollections(), load()]);
+      setManagingCollection(null);
+    } catch (e) {
+      setMoveError(e instanceof Error ? e.message : 'Operation failed');
+    } finally {
+      setMoveBusy(false);
+    }
+  }, [
+    managingCollection,
+    manageItems,
+    moveMode,
+    newMoveColName,
+    targetColId,
+    collections,
+    removeAfterMove,
+    deleteAfterMove,
+    createCollection,
+    deleteCollection,
+    refreshCollections,
+    load,
+  ]);
 
   // Appends the next page — bounded to a single in-flight request at a time,
   // and to whatever `total` the last fetch reported.
@@ -748,6 +1134,22 @@ export default function LibraryScreen() {
   const columns = contentWidth >= 700 ? 4 : contentWidth >= 460 ? 3 : 2;
   const cardWidth = (contentWidth - horizontalPadding * 2 - gap * (columns - 1)) / columns;
 
+  // The "Move items" target picker's effective selection — `targetColId` is
+  // null until the user actively taps one, so this falls back to the first
+  // other collection (a derived default computed at render time, rather than
+  // a setState-in-effect) so a single-other-collection library doesn't force
+  // an extra tap before Move becomes enabled.
+  const effectiveTargetColId = targetColId ?? managingCollectionInfo?.others[0]?.id ?? null;
+
+  // Whether "Move items" can be submitted — mirrors nons-library's
+  // CollectionSettingsModal canMove.
+  const canMove =
+    !moveBusy &&
+    manageItems !== null &&
+    (manageItems.length === 0 ||
+      (moveMode === 'existing' && (effectiveTargetColId !== null || (managingCollectionInfo?.others.length ?? 0) === 0)) ||
+      (moveMode === 'new' && newMoveColName.trim().length > 0));
+
   if (!authLoading && !isAuthenticated) {
     return (
       <ThemedView style={styles.centered}>
@@ -838,59 +1240,75 @@ export default function LibraryScreen() {
                 {collections.length > 0 && (
                   <Chip label="All" selected={collectionId === null} onPress={() => setCollectionId(null)} />
                 )}
-                {collections.map((c) => (
-                  <Chip
-                    key={c.id}
-                    label={c.name}
-                    count={c.count}
-                    selected={collectionId === c.id}
-                    onPress={() => setCollectionId(c.id)}
-                    leading={
-                      <SymbolView
-                        name={FOLDER_ICON}
-                        tintColor={collectionId === c.id ? theme.text : theme.textSecondary}
-                        size={13}
-                      />
-                    }
-                    trailing={
-                      <Pressable onPress={() => openManageCollection(c)} hitSlop={8} style={styles.chipGear}>
-                        <SymbolView name={SETTINGS_ICON} tintColor={theme.textSecondary} size={12} />
-                      </Pressable>
-                    }
-                  />
-                ))}
-                {creatingCollection ? (
-                  <View style={[styles.newChipInputRow, { borderColor: theme.backgroundElement }]}>
-                    <TextInput
-                      value={newCollectionName}
-                      onChangeText={setNewCollectionName}
-                      placeholder="Collection name"
-                      placeholderTextColor={theme.textSecondary}
-                      autoFocus
-                      onSubmitEditing={commitCreateCollection}
-                      style={[styles.newChipInput, { color: theme.text }]}
+                {collectionTree.map((node) => {
+                  const hasChildren = node.children.length > 0;
+                  const expanded = expandedCollectionIds.has(node.id);
+                  return (
+                    <Chip
+                      key={node.id}
+                      label={node.name}
+                      count={node.count}
+                      selected={collectionId === node.id}
+                      onPress={() => setCollectionId(node.id)}
+                      leading={
+                        <SymbolView
+                          name={FOLDER_ICON}
+                          tintColor={collectionId === node.id ? theme.text : theme.textSecondary}
+                          size={13}
+                        />
+                      }
+                      trailing={
+                        <>
+                          {/* Subfolders don't fit a flat chip row — tapping this
+                              reveals them as their own row directly below,
+                              indented, instead of leaving them unreachable. */}
+                          {hasChildren && (
+                            <Pressable
+                              onPress={() => toggleCollectionExpanded(node.id)}
+                              hitSlop={8}
+                              style={styles.chipExpandButton}>
+                              <SymbolView
+                                name={expanded ? CHEVRON_UP_ICON : CHEVRON_DOWN_ICON}
+                                tintColor={theme.textSecondary}
+                                size={11}
+                              />
+                            </Pressable>
+                          )}
+                          <Pressable onPress={() => openManageCollection(node)} hitSlop={8} style={styles.chipGear}>
+                            <SymbolView name={SETTINGS_ICON} tintColor={theme.textSecondary} size={12} />
+                          </Pressable>
+                        </>
+                      }
                     />
-                    <Pressable onPress={commitCreateCollection} hitSlop={8}>
-                      <SymbolView name={CHECK_ICON} tintColor={theme.text} size={14} />
-                    </Pressable>
-                    <Pressable
-                      onPress={() => {
-                        setCreatingCollection(false);
-                        setNewCollectionName('');
-                      }}
-                      hitSlop={8}>
-                      <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={14} />
-                    </Pressable>
-                  </View>
-                ) : (
-                  <Chip
-                    label="New collection"
-                    selected={false}
-                    onPress={() => setCreatingCollection(true)}
-                    leading={<SymbolView name={ADD_ICON} tintColor={theme.textSecondary} size={12} />}
-                  />
-                )}
+                  );
+                })}
+                <Chip
+                  label="New collection"
+                  selected={false}
+                  onPress={openNewCollectionModal}
+                  leading={<SymbolView name={ADD_ICON} tintColor={theme.textSecondary} size={12} />}
+                />
               </FilterRow>
+
+              {/* Subfolder rows — one per expanded collection, indented one
+                  step further each time it recurses into its own children. */}
+              {collectionTree.map(
+                (node) =>
+                  expandedCollectionIds.has(node.id) &&
+                  node.children.length > 0 && (
+                    <CollectionChipRow
+                      key={node.id}
+                      nodes={node.children}
+                      depth={1}
+                      activeId={collectionId}
+                      expandedIds={expandedCollectionIds}
+                      onToggleExpand={toggleCollectionExpanded}
+                      onSelect={setCollectionId}
+                      onManage={openManageCollection}
+                      theme={theme}
+                    />
+                  )
+              )}
 
               {/* Curated public lists — separate from Collections, mirrors
                   nons-library's Lists sidebar row (Library.tsx:820-872). No
@@ -1125,13 +1543,95 @@ export default function LibraryScreen() {
         </SafeAreaView>
       </Modal>
 
-      {/* Collection manage sheet — rename (editable title) + delete, mirrors
-          nons-library's CollectionSettingsModal minus the bulk "move items"
-          feature (no native equivalent yet, not asked for). The safe-area
-          bottom inset is baked into the sheet's own paddingBottom (not left
-          to an outer SafeAreaView's transparent padding) so the sheet's
-          background actually reaches the true screen edge instead of
-          leaving a gap of bare backdrop under the home indicator. */}
+      {/* New collection modal — name + a folder-tree parent picker, so a
+          collection can be created directly under any existing one instead
+          of only being reparented afterward (see "Move folder" above). */}
+      <Modal
+        visible={newCollectionModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setNewCollectionModalOpen(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setNewCollectionModalOpen(false)} />
+        <View style={styles.sortSheetWrap} pointerEvents="box-none">
+          <ThemedView type="backgroundElement" style={[styles.sortSheet, styles.manageSheet]}>
+            <View style={[styles.sortSheetHandle, { backgroundColor: theme.backgroundSelected }]} />
+            <ScrollView
+              style={styles.manageSheetScroll}
+              contentContainerStyle={{ paddingBottom: insets.bottom + Spacing.three }}
+              keyboardShouldPersistTaps="handled">
+              <View style={styles.manageSheetRow}>
+                <ThemedText type="smallBold">New collection</ThemedText>
+                <Pressable
+                  onPress={() => setNewCollectionModalOpen(false)}
+                  hitSlop={8}
+                  style={styles.manageSheetCloseButton}>
+                  <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={18} />
+                </Pressable>
+              </View>
+
+              <View style={styles.newCollectionForm}>
+                <TextInput
+                  value={newCollectionName}
+                  onChangeText={(v) => {
+                    setNewCollectionName(v);
+                    setNewCollectionError(null);
+                  }}
+                  placeholder="Collection name"
+                  placeholderTextColor={theme.textSecondary}
+                  autoFocus
+                  maxLength={80}
+                  onSubmitEditing={commitCreateCollection}
+                  style={[styles.moveNewInput, { borderColor: theme.backgroundSelected, color: theme.text }]}
+                />
+
+                {collections.length > 0 && (
+                  <View style={styles.newCollectionParentSection}>
+                    <ThemedText type="small" themeColor="textSecondary" style={styles.folderLabel}>
+                      PARENT FOLDER
+                    </ThemedText>
+                    <View style={[styles.parentPicker, { borderColor: theme.backgroundSelected }]}>
+                      <Pressable onPress={() => setNewCollectionParentId(null)} style={styles.parentPickerRow}>
+                        {newCollectionParentId === null && <SymbolView name={CHECK_ICON} tintColor={theme.text} size={14} />}
+                        <Text style={[styles.parentPickerText, { color: theme.text }]}>Top level</Text>
+                      </Pressable>
+                      {flattenedCollectionTree.map(({ node, depth }) => (
+                        <Pressable
+                          key={node.id}
+                          onPress={() => setNewCollectionParentId(node.id)}
+                          style={[styles.parentPickerRow, { paddingLeft: Spacing.three + depth * Spacing.four }]}>
+                          {newCollectionParentId === node.id && <SymbolView name={CHECK_ICON} tintColor={theme.text} size={14} />}
+                          <SymbolView name={FOLDER_ICON} tintColor={theme.textSecondary} size={13} />
+                          <Text numberOfLines={1} style={[styles.parentPickerText, { color: theme.text, flex: 1 }]}>
+                            {node.name}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </View>
+                )}
+
+                {newCollectionError && <Text style={styles.folderErrorText}>{newCollectionError}</Text>}
+
+                <Pressable
+                  onPress={commitCreateCollection}
+                  disabled={newCollectionBusy || !newCollectionName.trim()}
+                  style={[
+                    styles.moveButton,
+                    { backgroundColor: NONS_PRIMARY, opacity: newCollectionBusy || !newCollectionName.trim() ? 0.4 : 1 },
+                  ]}>
+                  <Text style={styles.moveButtonText}>{newCollectionBusy ? 'Creating…' : 'Create collection'}</Text>
+                </Pressable>
+              </View>
+            </ScrollView>
+          </ThemedView>
+        </View>
+      </Modal>
+
+      {/* Collection manage sheet — rename (editable title), folder nesting
+          (move folder / flatten), bulk "move items", and delete: a full port
+          of nons-library's CollectionSettingsModal. Tall enough now (folder +
+          move-items + delete) that the body scrolls under a fixed handle,
+          rather than everything being a single non-scrolling sheet. */}
       <Modal
         visible={!!managingCollection}
         transparent
@@ -1139,10 +1639,12 @@ export default function LibraryScreen() {
         onRequestClose={() => setManagingCollection(null)}>
         <Pressable style={styles.modalBackdrop} onPress={() => setManagingCollection(null)} />
         <View style={styles.sortSheetWrap} pointerEvents="box-none">
-          <ThemedView
-            type="backgroundElement"
-            style={[styles.sortSheet, styles.manageSheet, { paddingBottom: insets.bottom + Spacing.three }]}>
+          <ThemedView type="backgroundElement" style={[styles.sortSheet, styles.manageSheet]}>
             <View style={[styles.sortSheetHandle, { backgroundColor: theme.backgroundSelected }]} />
+            <ScrollView
+              style={styles.manageSheetScroll}
+              contentContainerStyle={{ paddingBottom: insets.bottom + Spacing.three }}
+              keyboardShouldPersistTaps="handled">
             <View style={styles.manageSheetRow}>
               <TextInput
                 value={collectionRenameValue}
@@ -1158,6 +1660,210 @@ export default function LibraryScreen() {
                 <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={18} />
               </Pressable>
             </View>
+
+            {/* Folder — where this collection itself sits in the tree.
+                Reparenting an existing collection (rather than a dedicated
+                "new subcollection" action, which web only offers on its
+                desktop sidebar) is how nesting happens on a phone-width UI. */}
+            {managingCollection && managingCollectionInfo && (
+              <>
+                <View style={[styles.manageSheetDivider, { backgroundColor: theme.backgroundSelected }]} />
+                <View style={styles.folderSection}>
+                  <View style={styles.folderRow}>
+                    <View style={styles.folderInfo}>
+                      <ThemedText type="small" themeColor="textSecondary" style={styles.folderLabel}>
+                        FOLDER
+                      </ThemedText>
+                      <View style={styles.folderValueRow}>
+                        <SymbolView name={FOLDER_ICON} tintColor={theme.textSecondary} size={13} />
+                        <ThemedText type="small" numberOfLines={1} style={styles.folderValueText}>
+                          {managingCollectionInfo.currentParent ? managingCollectionInfo.currentParent.name : 'Top level'}
+                        </ThemedText>
+                      </View>
+                    </View>
+                    {(managingCollectionInfo.parentCandidates.length > 0 || managingCollection.parent_id !== null) && (
+                      <Pressable
+                        onPress={() => setParentPickerOpen((v) => !v)}
+                        disabled={folderBusy}
+                        style={[styles.folderMoveButton, { borderColor: theme.backgroundSelected }]}>
+                        <Text style={[styles.folderMoveButtonText, { color: theme.text }]}>Move folder</Text>
+                      </Pressable>
+                    )}
+                  </View>
+
+                  {parentPickerOpen && (
+                    <View style={[styles.parentPicker, { borderColor: theme.backgroundSelected }]}>
+                      <Pressable
+                        onPress={() => handleMoveFolder(null)}
+                        disabled={folderBusy || managingCollection.parent_id === null}
+                        style={styles.parentPickerRow}>
+                        {managingCollection.parent_id === null && <SymbolView name={CHECK_ICON} tintColor={theme.text} size={14} />}
+                        <Text style={[styles.parentPickerText, { color: theme.text }]}>Top level</Text>
+                      </Pressable>
+                      {managingCollectionInfo.parentCandidates.map((c) => (
+                        <Pressable
+                          key={c.id}
+                          onPress={() => handleMoveFolder(c.id)}
+                          disabled={folderBusy || managingCollection.parent_id === c.id}
+                          style={styles.parentPickerRow}>
+                          {managingCollection.parent_id === c.id && <SymbolView name={CHECK_ICON} tintColor={theme.text} size={14} />}
+                          <Text numberOfLines={1} style={[styles.parentPickerText, { color: theme.text }]}>
+                            {c.name}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  )}
+
+                  {managingCollectionInfo.children.length > 0 && (
+                    <Pressable
+                      onPress={handleFlatten}
+                      disabled={folderBusy}
+                      style={[styles.flattenRow, { borderColor: theme.backgroundSelected }]}>
+                      <View style={styles.folderInfo}>
+                        <ThemedText type="small">Flatten</ThemedText>
+                        <ThemedText type="small" themeColor="textSecondary" style={styles.flattenHint}>
+                          Move each sub-collection up a level. Nothing is deleted.
+                        </ThemedText>
+                      </View>
+                      <Text style={[styles.flattenButtonText, { color: theme.text }]}>Flatten</Text>
+                    </Pressable>
+                  )}
+
+                  {folderError && (
+                    <Text style={styles.folderErrorText}>{folderError}</Text>
+                  )}
+                </View>
+              </>
+            )}
+
+            {/* Move items — bulk-moves everything currently in this
+                collection to another one (existing or brand new), then
+                optionally removes/deletes this collection. Port of
+                nons-library's CollectionSettingsModal "Move all items". */}
+            {managingCollection && managingCollectionInfo && (
+              <>
+                <View style={[styles.manageSheetDivider, { backgroundColor: theme.backgroundSelected }]} />
+                <View style={styles.moveSection}>
+                  <View style={styles.moveHeaderRow}>
+                    <ThemedText type="small" style={styles.moveTitle}>
+                      Move items
+                    </ThemedText>
+                    {manageItems !== null && manageItems.length > 0 && (
+                      <View style={[styles.moveCountBadge, { backgroundColor: theme.backgroundSelected }]}>
+                        <Text style={[styles.moveCountBadgeText, { color: theme.textSecondary }]}>{manageItems.length}</Text>
+                      </View>
+                    )}
+                  </View>
+
+                  <View style={[styles.moveModeRow, { backgroundColor: theme.backgroundSelected }]}>
+                    {(['existing', 'new'] as const).map((mode) => (
+                      <Pressable
+                        key={mode}
+                        onPress={() => setMoveMode(mode)}
+                        style={[styles.moveModeButton, moveMode === mode && { backgroundColor: theme.backgroundElement }]}>
+                        <Text
+                          style={[
+                            styles.moveModeButtonText,
+                            { color: theme.text, fontWeight: moveMode === mode ? '700' : '500' },
+                          ]}>
+                          {mode === 'existing' ? 'To existing' : 'To new collection'}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+
+                  {moveMode === 'existing' ? (
+                    managingCollectionInfo.others.length > 0 ? (
+                      <View style={[styles.parentPicker, { borderColor: theme.backgroundSelected }]}>
+                        {managingCollectionInfo.others.map((c) => (
+                          <Pressable
+                            key={c.id}
+                            onPress={() => {
+                              setTargetColId(c.id);
+                              setMoveError(null);
+                            }}
+                            style={styles.parentPickerRow}>
+                            {effectiveTargetColId === c.id && <SymbolView name={CHECK_ICON} tintColor={theme.text} size={14} />}
+                            <Text numberOfLines={1} style={[styles.parentPickerText, { color: theme.text, flex: 1 }]}>
+                              {c.name}
+                            </Text>
+                            <Text style={[styles.moveTargetCount, { color: theme.textSecondary }]}>{c.count}</Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    ) : (
+                      <View style={[styles.moveEmptyBox, { borderColor: theme.backgroundSelected }]}>
+                        <ThemedText type="small" themeColor="textSecondary" style={styles.moveEmptyText}>
+                          No other collections yet.
+                        </ThemedText>
+                        <Pressable onPress={() => setMoveMode('new')} hitSlop={8}>
+                          <Text style={[styles.moveEmptyLink, { color: NONS_PRIMARY }]}>Create a new one</Text>
+                        </Pressable>
+                      </View>
+                    )
+                  ) : (
+                    <TextInput
+                      value={newMoveColName}
+                      onChangeText={(v) => {
+                        setNewMoveColName(v);
+                        setMoveError(null);
+                      }}
+                      placeholder="New collection name…"
+                      placeholderTextColor={theme.textSecondary}
+                      maxLength={80}
+                      style={[styles.moveNewInput, { borderColor: theme.backgroundSelected, color: theme.text }]}
+                    />
+                  )}
+
+                  <View style={styles.moveOptions}>
+                    <Checkbox
+                      checked={removeAfterMove}
+                      onChange={(v) => {
+                        setRemoveAfterMove(v);
+                        if (!v) setDeleteAfterMove(false);
+                      }}
+                      label={
+                        <>
+                          Remove from <Text style={styles.checkboxLabelBold}>&quot;{managingCollection.name}&quot;</Text> after
+                          moving
+                        </>
+                      }
+                      theme={theme}
+                    />
+                    <Checkbox
+                      checked={deleteAfterMove && removeAfterMove}
+                      onChange={setDeleteAfterMove}
+                      disabled={!removeAfterMove}
+                      label={
+                        <>
+                          Delete <Text style={styles.checkboxLabelBold}>&quot;{managingCollection.name}&quot;</Text> after moving
+                        </>
+                      }
+                      theme={theme}
+                    />
+                  </View>
+
+                  {moveError && <Text style={styles.folderErrorText}>{moveError}</Text>}
+
+                  <Pressable
+                    onPress={handleMoveAll}
+                    disabled={!canMove}
+                    style={[styles.moveButton, { backgroundColor: NONS_PRIMARY, opacity: canMove ? 1 : 0.4 }]}>
+                    <Text style={styles.moveButtonText}>
+                      {moveBusy
+                        ? 'Moving…'
+                        : manageItems === null
+                          ? 'Loading…'
+                          : manageItems.length === 0
+                            ? 'Nothing to move'
+                            : `Move ${manageItems.length} item${manageItems.length !== 1 ? 's' : ''}`}
+                    </Text>
+                  </Pressable>
+                </View>
+              </>
+            )}
+
             <View style={[styles.manageSheetDivider, { backgroundColor: theme.backgroundSelected }]} />
             <Pressable
               onPress={() => setConfirmDeleteCollection(true)}
@@ -1167,6 +1873,7 @@ export default function LibraryScreen() {
               <SymbolView name={TRASH_ICON} tintColor="#ff6b6b" size={16} />
               <Text style={[styles.deleteText, { color: '#ff6b6b' }]}>Delete this collection</Text>
             </Pressable>
+            </ScrollView>
           </ThemedView>
         </View>
       </Modal>
@@ -1174,7 +1881,13 @@ export default function LibraryScreen() {
       <ConfirmDialog
         visible={confirmDeleteCollection}
         title="Delete collection?"
-        message={managingCollection ? `"${managingCollection.name}" will be removed. Items stay on your shelf.` : undefined}
+        message={
+          managingCollection
+            ? managingCollectionInfo && managingCollectionInfo.descendantCount > 0
+              ? `"${managingCollection.name}" and its ${managingCollectionInfo.descendantCount} sub-collection${managingCollectionInfo.descendantCount !== 1 ? 's' : ''} (nested ones included) will be removed. Items stay on your shelf.`
+              : `"${managingCollection.name}" will be removed. Items stay on your shelf.`
+            : undefined
+        }
         confirmText="Delete"
         busy={collectionBusy}
         onConfirm={confirmDeleteCollectionNow}
@@ -1288,6 +2001,10 @@ const styles = StyleSheet.create({
     marginLeft: Spacing.half,
     padding: Spacing.half,
   },
+  chipExpandButton: {
+    marginLeft: Spacing.half,
+    padding: Spacing.half,
+  },
   newChipInputRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1302,6 +2019,9 @@ const styles = StyleSheet.create({
     minWidth: 100,
   },
   manageSheet: {
+    maxHeight: '82%',
+  },
+  manageSheetScroll: {
     paddingHorizontal: Spacing.four,
   },
   manageSheetRow: {
@@ -1323,6 +2043,173 @@ const styles = StyleSheet.create({
   manageSheetDivider: {
     height: StyleSheet.hairlineWidth,
     marginVertical: Spacing.two,
+  },
+  newCollectionForm: {
+    gap: Spacing.three,
+    paddingTop: Spacing.one,
+  },
+  newCollectionParentSection: {
+    gap: Spacing.two,
+  },
+  folderSection: {
+    gap: Spacing.two,
+  },
+  folderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  folderInfo: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  folderLabel: {
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  folderValueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+  },
+  folderValueText: {
+    flexShrink: 1,
+  },
+  folderMoveButton: {
+    flexShrink: 0,
+    borderWidth: 1,
+    borderRadius: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one + 2,
+  },
+  folderMoveButtonText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  parentPicker: {
+    borderWidth: 1,
+    borderRadius: Spacing.two,
+  },
+  parentPickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two + 2,
+  },
+  parentPickerText: {
+    fontSize: 13,
+    flexShrink: 1,
+  },
+  flattenRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    borderWidth: 1,
+    borderRadius: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+  },
+  flattenHint: {
+    marginTop: 2,
+  },
+  flattenButtonText: {
+    flexShrink: 0,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  folderErrorText: {
+    color: '#ff6b6b',
+    fontSize: 12,
+  },
+  moveSection: {
+    gap: Spacing.two,
+  },
+  moveHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  moveTitle: {
+    fontWeight: '600',
+  },
+  moveCountBadge: {
+    borderRadius: Spacing.four,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: 1,
+  },
+  moveCountBadgeText: {
+    fontSize: 11,
+  },
+  moveModeRow: {
+    flexDirection: 'row',
+    borderRadius: Spacing.three,
+    padding: 3,
+    gap: 2,
+  },
+  moveModeButton: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: Spacing.two,
+    borderRadius: Spacing.two,
+  },
+  moveModeButtonText: {
+    fontSize: 12,
+  },
+  moveEmptyBox: {
+    alignItems: 'center',
+    gap: 2,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderRadius: Spacing.two,
+    paddingVertical: Spacing.four,
+  },
+  moveEmptyText: {
+    textAlign: 'center',
+  },
+  moveEmptyLink: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  moveNewInput: {
+    height: 44,
+    borderWidth: 1,
+    borderRadius: Spacing.three,
+    paddingHorizontal: Spacing.three,
+    fontSize: 14,
+  },
+  moveTargetCount: {
+    fontSize: 11,
+    opacity: 0.7,
+  },
+  moveOptions: {
+    gap: Spacing.two,
+  },
+  moveButton: {
+    borderRadius: Spacing.three,
+    paddingVertical: Spacing.three,
+    alignItems: 'center',
+  },
+  moveButtonText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  checkboxRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    borderWidth: 1,
+    borderRadius: Spacing.three,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two + 2,
+  },
+  checkboxLabel: {
+    flex: 1,
+  },
+  checkboxLabelBold: {
+    fontWeight: '700',
   },
   deleteRow: {
     flexDirection: 'row',
