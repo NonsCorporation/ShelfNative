@@ -43,6 +43,10 @@ export interface ActivityEvent {
   // Only set when type === 'challenge_joined'.
   challenge?: ActivityChallenge;
   goal?: number; // the joiner's numeric target, for goal-style challenges
+  // Set when this event is a group member's like/comment on someone else's
+  // post rather than that post's own author posting it — mirrors
+  // nons-library-server's ActivityEvent.reaction wire field.
+  reaction?: { actor_id: number; type: 'like' | 'comment' };
 }
 
 // Mirrors nons-library's ActivityCard.tsx VERB_KEY + en.ts strings verbatim —
@@ -89,6 +93,38 @@ export const CHALLENGE_GOAL_UNIT: Record<MediaType, string> = { book: 'books', m
 export function challengeEventGoalText(event: ActivityEvent): string | null {
   if (!event.goal || !event.challenge?.media_type) return null;
   return `Goal · ${event.goal} ${CHALLENGE_GOAL_UNIT[event.challenge.media_type]}`;
+}
+
+// Drives the "<Name> liked this" / "<Name> commented on this" banner shown
+// atop a post, above its own author row — surfaced when the actor is someone
+// the viewer knows (a friend or the viewer themselves) who reacted to that
+// (someone else's) post. Port of nons-library's UserReactionPayload.
+export interface ReactionPayload {
+  type: 'like' | 'comment';
+  actorId: number;
+  actorName: string;
+  actorUsername: string;
+  actorAvatar?: string;
+}
+
+// Resolves a wire event's reaction against a map of known users (friends plus
+// the viewer themselves) into a display-ready ReactionPayload. undefined when
+// there's no reaction, or the actor can't be resolved. Port of
+// nons-library's activityService.ts toReactionPayload.
+export function resolveReactionPayload(
+  event: ActivityEvent,
+  actors: Map<number, { username: string; name: string; avatar?: string }>
+): ReactionPayload | undefined {
+  if (!event.reaction) return undefined;
+  const actor = actors.get(event.reaction.actor_id);
+  if (!actor) return undefined;
+  return {
+    type: event.reaction.type,
+    actorId: event.reaction.actor_id,
+    actorName: actor.name || actor.username,
+    actorUsername: actor.username,
+    actorAvatar: actor.avatar,
+  };
 }
 
 // Coarse "Xm/h/d ago" — matches the informal relative timestamps used

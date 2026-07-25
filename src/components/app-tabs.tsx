@@ -18,6 +18,7 @@ export default function AppTabs() {
       <Tabs.Screen name="home" options={{ title: 'Home' }} />
       <Tabs.Screen name="discover" options={{ title: 'Discover' }} />
       <Tabs.Screen name="index" options={{ title: 'Library' }} />
+      <Tabs.Screen name="statistics" options={{ title: 'Statistics' }} />
       <Tabs.Screen name="user" options={{ title: 'Profile' }} />
     </Tabs>
   );

@@ -1,11 +1,14 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { Link } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import CommentSheet from '@/components/comment-sheet';
 import FinishSheet from '@/components/finish-sheet';
+import { ReactionBanner } from '@/components/reaction-banner';
 import { StarRow } from '@/components/star-row';
 import { Tappable } from '@/components/tappable';
 import { ThemedText } from '@/components/themed-text';
@@ -13,14 +16,13 @@ import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { libraryFetch } from '@/lib/api';
-import { ACTIVITY_VERB, ActivityEvent, progressBadgeText, relativeTime } from '@/lib/activity';
+import { ACTIVITY_VERB, ActivityEvent, ReactionPayload, progressBadgeText, relativeTime } from '@/lib/activity';
+import { getCommentCounts } from '@/lib/comments';
+import { addLike, getLikeStatus, removeLike } from '@/lib/likes';
 import { NONS_PRIMARY, shelfOptionLabel, ShelfStatus, STATUS_COLOR, TYPE_SYMBOL } from '@/lib/media';
 
 const CHEVRON_DOWN_ICON = { ios: 'chevron.down' as const, android: 'expand_more' as const, web: 'expand_more' as const };
 const ADD_ICON = { ios: 'plus' as const, android: 'add' as const, web: 'add' as const };
-const HEART_FILLED_ICON = { ios: 'heart.fill' as const, android: 'favorite' as const, web: 'favorite' as const };
-const HEART_OUTLINE_ICON = { ios: 'heart' as const, android: 'favorite_border' as const, web: 'favorite_border' as const };
-const COMMENT_ICON = { ios: 'bubble.left' as const, android: 'chat_bubble_outline' as const, web: 'chat_bubble_outline' as const };
 const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 'check' as const };
 const CLOSE_ICON = { ios: 'xmark' as const, android: 'close' as const, web: 'close' as const };
 
@@ -36,10 +38,11 @@ export interface FriendInfo {
 // Ported from nons-library's ActivityCard.tsx — same header sentence, stars,
 // progress badge, review text, cover+details body (incl. a "your shelf"
 // quick-glance button + inline status popover, mirroring media/[id].tsx's
-// status sheet minus collections), and a like/comment footer. One remaining
-// simplification: comments have no thread UI yet (no API integration), so
-// that button is a placeholder. "Like" isn't persisted here either —
-// nons-library's own liked state isn't wired to an API in this component.
+// status sheet minus collections), a like/comment footer backed by the
+// same /api/feed/posts/:id/like and /api/feed/comments endpoints as web
+// (see lib/likes.ts, lib/comments.ts, comment-sheet.tsx), and an optional
+// reaction banner ("<Name> liked this") when someone the viewer knows
+// reacted to this post (see reaction-banner.tsx).
 export function ActivityCard({
   event,
   friend,
@@ -47,6 +50,7 @@ export function ActivityCard({
   myAvatar,
   myStatus,
   onStatusChange,
+  reactionPayload,
 }: {
   event: ActivityEvent;
   friend?: FriendInfo;
@@ -58,13 +62,54 @@ export function ActivityCard({
   /** Notifies the caller after a successful status change, so it can update
    *  whatever map it derived `myStatus` from (e.g. home.tsx's myShelf). */
   onStatusChange?: (mediaId: number, status: ShelfStatus) => void;
+  /** Someone the viewer knows liked/commented on this (someone else's) post —
+   *  rendered as a banner above the author row, same as web's ReactionBanner. */
+  reactionPayload?: ReactionPayload;
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const [liked, setLiked] = useState(false);
+  const [likeCount, setLikeCount] = useState(0);
+  const [likeBusy, setLikeBusy] = useState(false);
+  const [commentCount, setCommentCount] = useState(0);
+  const [commentSheetOpen, setCommentSheetOpen] = useState(false);
   const [status, setStatus] = useState<ShelfStatus | undefined>(myStatus);
   const [statusSheetOpen, setStatusSheetOpen] = useState(false);
   const [finishSheetOpen, setFinishSheetOpen] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    getLikeStatus(event.post_id).then((s) => {
+      if (cancelled) return;
+      setLiked(s.liked);
+      setLikeCount(s.count);
+    });
+    getCommentCounts([event.post_id]).then((counts) => {
+      if (cancelled) return;
+      setCommentCount(counts[String(event.post_id)] ?? 0);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [event.post_id]);
+
+  // Optimistic add/remove with rollback on failure — mirrors nons-library's
+  // LikeButton.tsx toggle.
+  const toggleLike = useCallback(async () => {
+    if (likeBusy) return;
+    setLikeBusy(true);
+    const next = !liked;
+    setLiked(next);
+    setLikeCount((c) => c + (next ? 1 : -1));
+    try {
+      await (next ? addLike(event.post_id) : removeLike(event.post_id));
+    } catch {
+      setLiked(!next);
+      setLikeCount((c) => c + (next ? -1 : 1));
+    } finally {
+      setLikeBusy(false);
+    }
+  }, [liked, likeBusy, event.post_id]);
   const displayName = isMe ? 'You' : friend?.name || friend?.username || 'Someone';
   const avatarUrl = isMe ? myAvatar : friend?.avatar;
   const verb = ACTIVITY_VERB[event.type];
@@ -99,6 +144,8 @@ export function ActivityCard({
   return (
     <>
     <ThemedView type="backgroundElement" style={styles.card}>
+      {reactionPayload && <ReactionBanner payload={reactionPayload} />}
+
       {/* Header: avatar + "<Name> <verb> <Title>" + stars/progress + timestamp. */}
       <View style={styles.header}>
         <Image
@@ -200,18 +247,34 @@ export function ActivityCard({
         </View>
       )}
 
-      {/* Footer: like · comment — visual only for now, see comment above. */}
+      {/* Footer: like · comment, backed by lib/likes.ts and lib/comments.ts.
+          Same chevron/bubble icons as ReactionBanner (and web's LikeButton/
+          ActivityCard), no text label — just an optional count. */}
       <View style={[styles.footer, { borderTopColor: theme.backgroundSelected }]}>
-        <Tappable onPress={() => setLiked((v) => !v)} scaleTo={0.9} style={styles.footerButton}>
-          <SymbolView name={liked ? HEART_FILLED_ICON : HEART_OUTLINE_ICON} tintColor={liked ? NONS_PRIMARY : theme.textSecondary} size={16} />
-          <Text style={[styles.footerButtonText, { color: liked ? NONS_PRIMARY : theme.textSecondary }]}>Like</Text>
+        <Tappable onPress={toggleLike} scaleTo={0.9} style={styles.footerButton}>
+          <Ionicons
+            name="chevron-up"
+            color={liked ? NONS_PRIMARY : theme.textSecondary}
+            size={16}
+            style={liked && styles.likedIconShift}
+          />
+          {likeCount > 0 && (
+            <Text style={[styles.footerButtonText, { color: liked ? NONS_PRIMARY : theme.textSecondary }]}>{likeCount}</Text>
+          )}
         </Tappable>
-        <Pressable style={styles.footerButton}>
-          <SymbolView name={COMMENT_ICON} tintColor={theme.textSecondary} size={16} />
-          <Text style={[styles.footerButtonText, { color: theme.textSecondary }]}>Comment</Text>
+        <Pressable onPress={() => setCommentSheetOpen(true)} style={styles.footerButton}>
+          <Ionicons name="chatbubble-outline" color={theme.textSecondary} size={16} />
+          {commentCount > 0 && <Text style={[styles.footerButtonText, { color: theme.textSecondary }]}>{commentCount}</Text>}
         </Pressable>
       </View>
     </ThemedView>
+
+    <CommentSheet
+      postId={event.post_id}
+      visible={commentSheetOpen}
+      onClose={() => setCommentSheetOpen(false)}
+      onCountChange={setCommentCount}
+    />
 
     {/* Status popover — same options as media/[id].tsx's status sheet
         (minus collections, out of scope for a feed quick-glance). */}
@@ -388,6 +451,9 @@ const styles = StyleSheet.create({
   footerButtonText: {
     fontSize: 13,
     fontWeight: '600',
+  },
+  likedIconShift: {
+    transform: [{ translateY: -2 }],
   },
   modalBackdrop: {
     flex: 1,

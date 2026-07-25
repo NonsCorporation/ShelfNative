@@ -71,13 +71,14 @@ function mapUser(data: any): User {
 }
 
 // shelf-native has no login form or user table of its own. Logging in means
-// opening nons-client's hosted login/signup page (NONS_LOGIN_URL) in a system
-// browser and getting handed a one-time token back through a deep link once
-// that page's own login flow (email/password, signup, or Google) succeeds —
-// exactly the handoff nons-native already uses for its Google button, just
-// covering every auth path here instead of only OAuth. See src/lib/api.ts for
-// the two-backend split and nons-client's src/lib/ssoRedirect.ts for the
-// other end of this handoff.
+// opening nons-platform-client's hosted login/signup page (NONS_LOGIN_URL,
+// id.nonsapp.com) in a system browser and getting handed a one-time token
+// back through a deep link once that page's own login flow (email/password,
+// signup, or Google) succeeds — exactly the handoff nons-native already uses
+// for its Google button, just covering every auth path here instead of only
+// OAuth. See src/lib/api.ts for the two-backend split and
+// nons-platform-client's src/lib/api.ts (getValidatedRedirect/completeRedirect)
+// for the other end of this handoff.
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({
     user: null,
@@ -194,18 +195,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => sub.remove();
   }, [completeSession]);
 
-  // Opens nons-client's login page in a secure system browser
+  // Opens nons-platform-client's login page in a secure system browser
   // (SFSafariViewController / Custom Tabs via WebBrowser.openAuthSessionAsync)
   // rather than an in-app WebView — needed regardless for the Google option on
   // that page (Google rejects WebView user agents), and it means shelf-native
   // never touches a password itself. That system browser has its own cookie
   // jar, isolated from the app's networking stack, so nons-server can't just
   // set auth cookies during the web login like it does for a browser tab.
-  // Instead nons-client redirects back to a deep link carrying a one-time
-  // refresh token (`?rt=...`, minted via /api/auth/mobile-handoff for
-  // password/signup or /api/auth/google/login's existing OAuth handoff for
-  // Google), which we immediately exchange via /api/auth/mobile-session — a
-  // normal same-origin fetch from the app, so *that* response's Set-Cookie
+  // Instead nons-platform-client redirects back to a deep link carrying a
+  // one-time refresh token (`?rt=...`, minted via /api/auth/mobile-redirect
+  // for password/signup or /api/auth/google/login's existing OAuth handoff
+  // for Google), which we immediately exchange via /api/auth/mobile-session —
+  // a normal same-origin fetch from the app, so *that* response's Set-Cookie
   // lands in the app's own cookie jar.
   const login = useCallback(async (): Promise<Result> => {
     try {
@@ -214,8 +215,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // matching screen renders the "unmatched route" error. The root always
       // resolves. Under Expo Go this is Expo's exp:// dev-proxy URL (reliably
       // handed back to the running project); in a standalone/dev-client build
-      // it's this app's own "shelfnative" scheme. nons-server/nons-client
-      // trust both (see validSSORedirect / ssoRedirect.ts).
+      // it's this app's own "shelfnative" scheme. nons-server/nons-platform-client
+      // trust both (see validSSORedirect / getValidatedRedirect).
       const redirectUri = Linking.createURL('');
       const loginUrl = `${NONS_LOGIN_URL}?redirect=${encodeURIComponent(redirectUri)}`;
       const browserPackage = await preferredAuthBrowserPackage();

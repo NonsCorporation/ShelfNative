@@ -36,7 +36,6 @@ function RootNavigator() {
         <Stack.Screen name="challenge/[uuid]" />
         <Stack.Screen name="u/[id]" />
         <Stack.Screen name="u/[id]/library" />
-        <Stack.Screen name="statistics" />
         <Stack.Screen name="settings" />
       </Stack.Protected>
       <Stack.Protected guard={!isAuthenticated}>

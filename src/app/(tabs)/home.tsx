@@ -30,7 +30,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { FEED_BLOCKS, FeedBlock, usePreferences } from '@/contexts/preferences-context';
 import { useTheme } from '@/hooks/use-theme';
 import { libraryFetch, nonsFetch } from '@/lib/api';
-import { CHALLENGE_GOAL_UNIT, type ActivityEvent } from '@/lib/activity';
+import { CHALLENGE_GOAL_UNIT, resolveReactionPayload, type ActivityEvent } from '@/lib/activity';
 import { creatorLine, MediaType, NONS_PRIMARY, ShelfStatus, STATUS_COLOR } from '@/lib/media';
 import { Challenge, challengeService, challengeYear, isYearlyReadingGoal } from '@/services/challengeService';
 
@@ -114,6 +114,14 @@ export default function HomeScreen() {
       const myId = Number(user.id);
       const friendsRes = await nonsFetch('/api/friendships/friends?limit=100');
       const friendMap = new Map<number, FriendInfo>();
+      // Includes the viewer themselves — mirrors nons-library's
+      // getFriendUsers, so reactionPayload below can resolve the viewer's own
+      // likes/comments on a friend's post, not just friends' reactions.
+      friendMap.set(myId, {
+        username: user.username,
+        name: [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username,
+        avatar: user.avatar ?? '',
+      });
       const ids = [myId];
       if (friendsRes.ok) {
         const data = await friendsRes.json();
@@ -412,7 +420,13 @@ export default function HomeScreen() {
           }
           renderItem={({ item }) =>
             item.type === 'challenge_joined' ? (
-              <ChallengeActivityCard event={item} friend={friends.get(item.user_id)} isMe={item.user_id === Number(user?.id)} myAvatar={user?.avatar} />
+              <ChallengeActivityCard
+                event={item}
+                friend={friends.get(item.user_id)}
+                isMe={item.user_id === Number(user?.id)}
+                myAvatar={user?.avatar}
+                reactionPayload={resolveReactionPayload(item, friends)}
+              />
             ) : (
               <ActivityCard
                 event={item}
@@ -427,6 +441,7 @@ export default function HomeScreen() {
                     return next;
                   })
                 }
+                reactionPayload={resolveReactionPayload(item, friends)}
               />
             )
           }

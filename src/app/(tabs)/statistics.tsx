@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
+import { Link } from 'expo-router';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
-import { useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -13,10 +13,10 @@ import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/contexts/auth-context';
 import { useTheme } from '@/hooks/use-theme';
 import { libraryFetch } from '@/lib/api';
-import { MediaType, NONS_PRIMARY } from '@/lib/media';
-import { buildRecap, fmtDuration, Period, RecapMediaItem } from '@/lib/recap';
+import { CreditPerson, getMediaCredits } from '@/lib/credits';
+import { MediaType, NONS_PRIMARY, TYPE_SYMBOL } from '@/lib/media';
+import { buildRecap, fmtDuration, fmtInt, Period, RecapMediaItem } from '@/lib/recap';
 
-const BACK_ICON = { ios: 'chevron.left' as const, android: 'arrow_back' as const, web: 'arrow_back' as const };
 const CHEVRON_LEFT_ICON = { ios: 'chevron.left' as const, android: 'chevron_left' as const, web: 'chevron_left' as const };
 const CHEVRON_RIGHT_ICON = { ios: 'chevron.right' as const, android: 'chevron_right' as const, web: 'chevron_right' as const };
 const CHECK_ICON = { ios: 'checkmark.circle' as const, android: 'check_circle' as const, web: 'check_circle' as const };
@@ -30,8 +30,7 @@ const CHAT_ICON = { ios: 'bubble.left' as const, android: 'chat_bubble_outline' 
 const TIME_ICON = { ios: 'clock' as const, android: 'schedule' as const, web: 'schedule' as const };
 const SPARKLES_ICON = { ios: 'sparkles' as const, android: 'auto_awesome' as const, web: 'auto_awesome' as const };
 const PERSON_ICON = { ios: 'person' as const, android: 'person' as const, web: 'person' as const };
-const CHECKBOX_ON_ICON = { ios: 'checkmark.square.fill' as const, android: 'check_box' as const, web: 'check_box' as const };
-const CHECKBOX_OFF_ICON = { ios: 'square' as const, android: 'check_box_outline_blank' as const, web: 'check_box_outline_blank' as const };
+const PEOPLE_ICON = { ios: 'person.2' as const, android: 'people_outline' as const, web: 'people_outline' as const };
 
 // Per-type accent, matching nons-library's Statistics.tsx (book amber, film
 // indigo, series teal) — deliberately not the shelf-status STATUS_COLOR palette.
@@ -98,8 +97,9 @@ function starColor(r: number): string {
 // numbers/charts (summary cards, finished-by-month, ratings donut, averages +
 // shelf composition). The "Recap" period picker + story-card generator is a
 // separate, much larger feature (canvas image export) and isn't ported here.
+// Lives in the tab bar as its own tab (nons-library's bottom nav has one too),
+// so unlike the other pushed screens this has no back button.
 export default function StatisticsScreen() {
-  const router = useRouter();
   const theme = useTheme();
   const { user } = useAuth();
   const userName = [user?.firstName, user?.lastName].filter(Boolean).join(' ') || user?.username;
@@ -123,10 +123,12 @@ export default function StatisticsScreen() {
   const [pYear, setPYear] = useState(now0.getFullYear());
   const [cFrom, setCFrom] = useState(() => new Date(now0.getFullYear(), 0, 1).toISOString().slice(0, 10));
   const [cTo, setCTo] = useState(() => now0.toISOString().slice(0, 10));
-  const [includeAuthor, setIncludeAuthor] = useState(true);
   const [recapOpen, setRecapOpen] = useState(false);
   const [recapType, setRecapType] = useState<Axis>('all');
   const [topAuthorPhoto, setTopAuthorPhoto] = useState<string | undefined>(undefined);
+  // Cast of each finished film/series, fetched lazily from /credits and cached
+  // by media id so paging through periods only fetches titles not seen yet.
+  const [castByMedia, setCastByMedia] = useState<Record<number, CreditPerson[]>>({});
 
   useEffect(() => {
     (async () => {
@@ -248,6 +250,100 @@ export default function StatisticsScreen() {
   const typeName = (a: Axis) => (a === 'book' ? 'Books' : a === 'movie' ? 'Movies' : a === 'series' ? 'Series' : 'All');
   const recapLabel = recapType === 'all' ? period.label : `${period.label} · ${typeName(recapType)}`;
 
+  // Cast of each finished film/series, fetched lazily from /credits and cached
+  // by media id so paging through periods only fetches titles not seen yet.
+  // Port of nons-library Statistics.tsx's credits effect (minus the
+  // denormalized item.actors instant-fallback, which the shelf response here
+  // doesn't carry — avatars/names stream in once credits load).
+  const castInflight = useRef<Set<number>>(new Set());
+  useEffect(() => {
+    const ids = recap.items
+      .filter((i) => i.type !== 'book')
+      .map((i) => i.id)
+      .filter((id) => castByMedia[id] === undefined && !castInflight.current.has(id));
+    if (ids.length === 0) return;
+    let cancelled = false;
+    ids.forEach((id) => castInflight.current.add(id));
+    (async () => {
+      const CONCURRENCY = 6;
+      for (let k = 0; k < ids.length && !cancelled; k += CONCURRENCY) {
+        const batch = ids.slice(k, k + CONCURRENCY);
+        const results = await Promise.all(
+          batch.map(async (id): Promise<[number, CreditPerson[]]> => {
+            try {
+              const credits = await getMediaCredits(String(id));
+              return [id, credits ? credits.cast.map((c) => c.person) : []];
+            } catch {
+              return [id, []];
+            } finally {
+              castInflight.current.delete(id);
+            }
+          })
+        );
+        if (!cancelled) setCastByMedia((prev) => ({ ...prev, ...Object.fromEntries(results) }));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recap.items]);
+
+  // Most-watched actors across the period's finished films & series: one tally
+  // per title an actor appears in, keyed by person uuid (carrying their photo).
+  // Port of nons-library Statistics.tsx's topActors.
+  const topActors = useMemo(() => {
+    type Actor = { uuid: string; name: string; photo?: string; count: number; works: RecapMediaItem[] };
+    const map = new Map<string, Actor>();
+    for (const i of recap.items) {
+      if (i.type === 'book') continue;
+      const people = castByMedia[i.id];
+      if (!people) continue;
+      for (const p of people) {
+        const a = map.get(p.uuid) || { uuid: p.uuid, name: p.name, photo: p.photo_url, count: 0, works: [] };
+        a.count++;
+        a.works.push(i);
+        if (!a.photo && p.photo_url) a.photo = p.photo_url;
+        map.set(p.uuid, a);
+      }
+    }
+    return [...map.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [recap.items, castByMedia]);
+
+  // Covers of what was finished, tiled to fill a 12-tile backdrop grid for the
+  // hero band (Wrapped/Year-in-Review style) — repeats if fewer than 12 so a
+  // light month still reads as a full mosaic.
+  const coverTiles = useMemo(() => {
+    const urls = recap.items.map((i) => i.coverUrl).filter((u): u is string => !!u);
+    if (urls.length === 0) return [];
+    return Array.from({ length: 12 }, (_, i) => urls[i % urls.length]);
+  }, [recap.items]);
+
+  // A tiny peek of 3 covers on the export button, so it reads as "here's what
+  // you'll get" rather than a bare label.
+  const exportPreview = useMemo(
+    () => recap.items.map((i) => i.coverUrl).filter((u): u is string => !!u).slice(0, 3),
+    [recap.items]
+  );
+
+  // "What you finished" grouped by month when the period spans more than one
+  // calendar month (year / custom range) — a single-month recap stays flat, a
+  // longer one reads like a reading log. Port of web's finishedGroups.
+  const finishedGroups = useMemo(() => {
+    const groups: { key: string; label: string; items: RecapMediaItem[] }[] = [];
+    for (const i of recap.items) {
+      const d = i.finishedAt ? new Date(i.finishedAt * 1000) : null;
+      const key = d ? `${d.getFullYear()}-${d.getMonth()}` : 'unknown';
+      let group = groups.find((g) => g.key === key);
+      if (!group) {
+        group = { key, label: d ? d.toLocaleString('en-US', { month: 'long', year: 'numeric' }) : '', items: [] };
+        groups.push(group);
+      }
+      group.items.push(i);
+    }
+    return groups;
+  }, [recap.items]);
+
   // Fetch the top author's photo whenever the recap's leading author changes.
   const topAuthorUuid = recap.authors[0]?.makerUuid;
   useEffect(() => {
@@ -336,15 +432,31 @@ export default function StatisticsScreen() {
     { key: 'custom', label: 'Custom' },
   ];
 
+  // Secondary recap numbers, shown as compact chips beside the hero count.
+  // Per-type counts only when all types are in scope; pages only when books
+  // are. Port of web's recapChips.
+  const recapChips: { icon: SymbolViewProps['name']; value: string | number; label: string; color: string }[] = [
+    ...(recapType === 'all'
+      ? [
+          { icon: BOOK_ICON, value: recap.counts.books, label: 'Books', color: TYPE_COLOR.book },
+          { icon: FILM_ICON, value: recap.counts.movies, label: 'Movies', color: TYPE_COLOR.movie },
+          { icon: TV_ICON, value: recap.counts.series, label: 'Series', color: TYPE_COLOR.series },
+        ]
+      : []),
+    ...(recapType === 'all' || recapType === 'book'
+      ? [{ icon: LIBRARY_ICON, value: fmtInt(recap.pages), label: 'Pages', color: '#c2557a' }]
+      : []),
+    ...(recap.minutes
+      ? [{ icon: TIME_ICON, value: fmtDuration(recap.minutes), label: 'Time spent', color: '#4fd1c5' }]
+      : []),
+  ].filter((c) => c.value !== 0);
+
   const loading = shelf === null;
 
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <View style={styles.titleRow}>
-          <Pressable onPress={() => router.back()} hitSlop={12}>
-            <SymbolView name={BACK_ICON} tintColor={theme.text} size={20} />
-          </Pressable>
           <ThemedText type="subtitle" style={styles.title}>
             Statistics
           </ThemedText>
@@ -369,7 +481,27 @@ export default function StatisticsScreen() {
                   onPress={() => setRecapOpen(true)}
                   disabled={recap.counts.total === 0}
                   style={[styles.recapCreateButton, recap.counts.total === 0 && { opacity: 0.4 }]}>
-                  <SymbolView name={SPARKLES_ICON} tintColor="#ffffff" size={14} />
+                  {exportPreview.length > 0 ? (
+                    <View style={styles.exportPreview}>
+                      {exportPreview.map((src, i) => (
+                        <Image
+                          key={i}
+                          source={{ uri: src }}
+                          style={[
+                            styles.exportPreviewCover,
+                            {
+                              marginLeft: i === 0 ? 0 : -8,
+                              transform: [{ rotate: `${(i - (exportPreview.length - 1) / 2) * 8}deg` }],
+                              zIndex: i,
+                            },
+                          ]}
+                          contentFit="cover"
+                        />
+                      ))}
+                    </View>
+                  ) : (
+                    <SymbolView name={SPARKLES_ICON} tintColor="#ffffff" size={14} />
+                  )}
                   <Text style={styles.recapCreateButtonText}>Create story cards</Text>
                 </Pressable>
               </View>
@@ -455,85 +587,128 @@ export default function StatisticsScreen() {
                 </View>
               </View>
 
-              {recap.counts.total === 0 ? (
-                <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
-                  Nothing finished in this period.
-                </ThemedText>
-              ) : (
-                <View style={{ gap: Spacing.three }}>
-                  <View style={styles.cardsGrid}>
-                    <PeriodStat icon={CHECK_ICON} value={recap.counts.total} label="Finished" color={theme.text} background={theme.backgroundSelected} />
-                    {recapType === 'all' && recap.counts.books > 0 && (
-                      <PeriodStat icon={BOOK_ICON} value={recap.counts.books} label="Books" color={TYPE_COLOR.book} background={theme.backgroundSelected} />
-                    )}
-                    {recapType === 'all' && recap.counts.movies > 0 && (
-                      <PeriodStat icon={FILM_ICON} value={recap.counts.movies} label="Movies" color={TYPE_COLOR.movie} background={theme.backgroundSelected} />
-                    )}
-                    {recapType === 'all' && recap.counts.series > 0 && (
-                      <PeriodStat icon={TV_ICON} value={recap.counts.series} label="Series" color={TYPE_COLOR.series} background={theme.backgroundSelected} />
-                    )}
-                    {(recapType === 'all' || recapType === 'book') && recap.pages > 0 && (
-                      <PeriodStat icon={LIBRARY_ICON} value={recap.pages.toLocaleString('en-US')} label="Pages" color="#c2557a" background={theme.backgroundSelected} />
-                    )}
-                    {recap.minutes > 0 && (
-                      <PeriodStat icon={TIME_ICON} value={fmtDuration(recap.minutes)} label="Time spent" color="#4fd1c5" background={theme.backgroundSelected} />
-                    )}
+              {/* Hero band — Wrapped/Year-in-Review style: a mosaic of the
+                  period's own covers behind the headline count, always dark so
+                  it reads the same regardless of the app's theme. */}
+              <View style={styles.hero}>
+                {coverTiles.length > 0 && (
+                  <View style={styles.heroMosaic}>
+                    {coverTiles.map((src, i) => (
+                      <Image key={i} source={{ uri: src }} style={styles.heroTile} contentFit="cover" />
+                    ))}
                   </View>
-
-                  <Pressable onPress={() => setIncludeAuthor((v) => !v)} style={styles.includeAuthorRow} hitSlop={6}>
-                    <SymbolView name={includeAuthor ? CHECKBOX_ON_ICON : CHECKBOX_OFF_ICON} tintColor={includeAuthor ? NONS_PRIMARY : theme.textSecondary} size={16} />
-                    <ThemedText type="small" themeColor="textSecondary">
-                      Show most-read author
-                    </ThemedText>
-                  </Pressable>
-
-                  {includeAuthor && recap.authors.length > 0 && (
-                    <View style={[styles.authorBox, { backgroundColor: theme.backgroundSelected }]}>
-                      <ThemedText type="small" themeColor="textSecondary" style={styles.authorBoxLabel}>
-                        MOST-READ AUTHOR
-                      </ThemedText>
-                      <View style={styles.authorRow}>
-                        <View style={[styles.authorPhoto, { backgroundColor: theme.background }]}>
-                          {topAuthorPhoto ? (
-                            <Image source={{ uri: topAuthorPhoto }} style={StyleSheet.absoluteFill} contentFit="cover" />
-                          ) : (
-                            <SymbolView name={PERSON_ICON} tintColor={theme.textSecondary} size={18} />
-                          )}
+                )}
+                <View style={styles.heroScrim} />
+                <View style={styles.heroContent}>
+                  {recap.counts.total === 0 ? (
+                    <Text style={styles.heroEmpty}>Nothing finished in this period.</Text>
+                  ) : (
+                    <>
+                      <View style={styles.heroCountRow}>
+                        <Text style={styles.heroCount}>{recap.counts.total}</Text>
+                        <Text style={styles.heroCountLabel}>Finished</Text>
+                      </View>
+                      {recapChips.length > 0 && (
+                        <View style={styles.heroChips}>
+                          {recapChips.map((c) => (
+                            <View key={c.label} style={styles.heroChip}>
+                              <SymbolView name={c.icon} tintColor={c.color} size={13} />
+                              <Text style={styles.heroChipValue}>{c.value}</Text>
+                              <Text style={styles.heroChipLabel}>{c.label}</Text>
+                            </View>
+                          ))}
                         </View>
-                        <View>
-                          <ThemedText type="smallBold">{recap.authors[0].name}</ThemedText>
-                          <ThemedText type="small" themeColor="textSecondary">
-                            {recap.authors[0].count} finished
-                          </ThemedText>
+                      )}
+                    </>
+                  )}
+                </View>
+              </View>
+
+              {recap.counts.total > 0 && (
+                <View style={{ gap: Spacing.four }}>
+                  {/* Most-read author */}
+                  {recap.authors.length > 0 && (
+                    <View>
+                      <View style={styles.recapSubheaderRow}>
+                        <SymbolView name={PERSON_ICON} tintColor={theme.textSecondary} size={13} />
+                        <ThemedText type="small" themeColor="textSecondary" style={styles.recapSubheaderText}>
+                          MOST-READ AUTHOR
+                        </ThemedText>
+                      </View>
+                      <View style={styles.authorRowWrap}>
+                        <AuthorChip
+                          uuid={topAuthorUuid}
+                          name={recap.authors[0].name}
+                          count={recap.authors[0].count}
+                          photo={topAuthorPhoto}
+                          theme={theme}
+                        />
+                        <View style={styles.authorSecondary}>
+                          {recap.authors.slice(1, 4).map((a) =>
+                            a.makerUuid ? (
+                              <Link key={a.name} href={{ pathname: '/p/[uuid]', params: { uuid: a.makerUuid } }} asChild>
+                                <Pressable>
+                                  <Text style={[styles.authorSecondaryText, { color: theme.textSecondary }]}>
+                                    {a.name} · {a.count}
+                                  </Text>
+                                </Pressable>
+                              </Link>
+                            ) : (
+                              <Text key={a.name} style={[styles.authorSecondaryText, { color: theme.textSecondary }]}>
+                                {a.name} · {a.count}
+                              </Text>
+                            )
+                          )}
                         </View>
                       </View>
                     </View>
                   )}
 
+                  {/* Cover grid of what was finished, grouped by month when the
+                      period covers more than one — a shelf, not a spreadsheet. */}
                   <View>
-                    <ThemedText type="small" themeColor="textSecondary" style={styles.shelfBarLabel}>
-                      WHAT YOU FINISHED
-                    </ThemedText>
-                    <View style={[styles.finishedList, { borderColor: theme.backgroundSelected }]}>
-                      {recap.items.map((i, idx) => (
-                        <View
-                          key={i.id}
-                          style={[styles.finishedRow, idx > 0 && { borderTopWidth: 1, borderTopColor: theme.backgroundSelected }]}>
-                          <View style={[styles.finishedCover, { backgroundColor: theme.backgroundSelected }]}>
-                            {i.coverUrl && <Image source={{ uri: i.coverUrl }} style={StyleSheet.absoluteFill} contentFit="cover" />}
-                          </View>
-                          <View style={{ flex: 1, minWidth: 0 }}>
-                            <ThemedText type="small" numberOfLines={1}>
-                              {i.title}
+                    <View style={styles.recapSubheaderRow}>
+                      <ThemedText type="small" themeColor="textSecondary" style={styles.recapSubheaderText}>
+                        WHAT YOU FINISHED
+                      </ThemedText>
+                      <ThemedText type="small" themeColor="textSecondary">
+                        · {recap.items.length}
+                      </ThemedText>
+                    </View>
+                    <View style={{ gap: Spacing.three }}>
+                      {finishedGroups.map((group) => (
+                        <View key={group.key}>
+                          {finishedGroups.length > 1 && (
+                            <ThemedText type="small" themeColor="textSecondary" style={styles.finishedGroupLabel}>
+                              {group.label}
                             </ThemedText>
-                            <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                              {i.author}
-                            </ThemedText>
+                          )}
+                          <View style={styles.finishedGrid}>
+                            {group.items.map((i) => (
+                              <Link key={i.id} href={{ pathname: '/media/[id]', params: { id: String(i.id) } }} asChild>
+                                <Pressable style={styles.finishedCard}>
+                                  <View style={[styles.finishedCoverWrap, { backgroundColor: theme.backgroundSelected }]}>
+                                    <FinishedCover item={i} />
+                                    <View style={styles.finishedTypeBadge}>
+                                      <SymbolView name={TYPE_SYMBOL[i.type]} tintColor="#ffffff" size={9} />
+                                    </View>
+                                    {typeof i.rating === 'number' && i.rating > 0 && (
+                                      <View style={styles.finishedRatingBadge}>
+                                        <SymbolView name={STAR_ICON} tintColor="#f5a623" size={8} />
+                                        <Text style={styles.finishedRatingText}>{(i.rating / 2).toFixed(1)}</Text>
+                                      </View>
+                                    )}
+                                  </View>
+                                  <ThemedText type="small" numberOfLines={1} style={styles.finishedCardTitle}>
+                                    {i.title}
+                                  </ThemedText>
+                                  <ThemedText type="small" themeColor="textSecondary" numberOfLines={1} style={styles.finishedCardMeta}>
+                                    {i.finishedAt ? new Date(i.finishedAt * 1000).toLocaleDateString('en-US', { day: 'numeric', month: 'short' }) : i.author}
+                                  </ThemedText>
+                                </Pressable>
+                              </Link>
+                            ))}
                           </View>
-                          {typeof i.rating === 'number' && i.rating > 0 && <FiveStars rating={i.rating} background={theme.backgroundSelected} />}
-                          <Text style={[styles.finishedDate, { color: theme.textSecondary }]}>
-                            {i.finishedAt ? new Date(i.finishedAt * 1000).toLocaleDateString('en-US', { day: 'numeric', month: 'short' }) : ''}
-                          </Text>
                         </View>
                       ))}
                     </View>
@@ -541,6 +716,35 @@ export default function StatisticsScreen() {
                 </View>
               )}
             </ThemedView>
+
+            {/* Most-watched actors — cast tallied across the films & series
+                finished in the recap period above, so it follows the same
+                period selector. Hidden when the recap is narrowed to books
+                (no cast). Port of nons-library Statistics.tsx. */}
+            {recapType !== 'book' && recap.counts.total > 0 && (
+              <ThemedView type="backgroundElement" style={styles.section}>
+                <View>
+                  <View style={styles.sectionTitleRow}>
+                    <SymbolView name={PEOPLE_ICON} tintColor={theme.textSecondary} size={16} />
+                    <ThemedText type="smallBold">Most-watched actors</ThemedText>
+                  </View>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {recapLabel}
+                  </ThemedText>
+                </View>
+                {topActors.length === 0 ? (
+                  <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
+                    No actors yet.
+                  </ThemedText>
+                ) : (
+                  <View style={{ gap: Spacing.two }}>
+                    {topActors.slice(0, 12).map((a) => (
+                      <ActorRow key={a.uuid} actor={a} theme={theme} />
+                    ))}
+                  </View>
+                )}
+              </ThemedView>
+            )}
 
             {/* Summary cards */}
             <View style={styles.cardsGrid}>
@@ -734,60 +938,138 @@ const monthStepperStyles = StyleSheet.create({
   },
 });
 
-function PeriodStat({
-  icon,
-  value,
-  label,
-  color,
-  background,
-}: {
-  icon: SymbolViewProps['name'];
-  value: string | number;
-  label: string;
-  color: string;
-  background: string;
-}) {
+// Deterministic hue from a string, so an item with no cover always gets the
+// same generated placeholder color. Port of nons-library Statistics.tsx hashHue.
+function hashHue(seed: string): number {
+  let h = 0;
+  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+  return h % 360;
+}
+
+// A finished item's cover for the grid: falls back to a generated color field
+// (from title+author) with the title when there's no image or it fails to
+// load, so the shelf never shows an empty box. Port of web's FinishedCover.
+function FinishedCover({ item }: { item: RecapMediaItem }) {
+  // Keyed by media id in the grid, so this instance only ever renders one item
+  // — no reset effect needed when the cover url changes (web needs one because
+  // its list can reuse the node; here it can't).
+  const [broken, setBroken] = useState(!item.coverUrl);
+  if (broken) {
+    return (
+      <View
+        style={[
+          StyleSheet.absoluteFill,
+          styles.finishedFallback,
+          { backgroundColor: `hsl(${hashHue(`${item.title || ''}${item.author || ''}`)}, 22%, 16%)` },
+        ]}>
+        <Text numberOfLines={4} style={styles.finishedFallbackTitle}>
+          {item.title}
+        </Text>
+      </View>
+    );
+  }
   return (
-    <View style={[periodStatStyles.tile, { backgroundColor: background }]}>
-      <SymbolView name={icon} tintColor={color} size={16} />
-      <Text style={[periodStatStyles.value, { color }]}>{value}</Text>
-      <Text style={periodStatStyles.label}>{label}</Text>
-    </View>
+    <Image source={{ uri: item.coverUrl }} style={StyleSheet.absoluteFill} contentFit="cover" onError={() => setBroken(true)} />
   );
 }
 
-const periodStatStyles = StyleSheet.create({
-  tile: {
-    flexBasis: '31%',
-    borderRadius: Spacing.two,
-    padding: Spacing.two,
-    gap: 4,
-  },
-  value: {
-    fontSize: 18,
-    fontWeight: '800',
-  },
-  label: {
-    fontSize: 10,
-    color: '#9b9b9b',
-    textTransform: 'uppercase',
-    letterSpacing: 0.3,
-  },
-});
+// The recap's most-read author (primary chip): links to /p/<uuid> when known.
+function AuthorChip({
+  uuid,
+  name,
+  count,
+  photo,
+  theme,
+}: {
+  uuid?: string;
+  name: string;
+  count: number;
+  photo?: string;
+  theme: ReturnType<typeof useTheme>;
+}) {
+  const inner = (
+    <>
+      <View style={[styles.authorPhoto, { backgroundColor: theme.background }]}>
+        {photo ? (
+          <Image source={{ uri: photo }} style={StyleSheet.absoluteFill} contentFit="cover" />
+        ) : (
+          <SymbolView name={PERSON_ICON} tintColor={theme.textSecondary} size={18} />
+        )}
+      </View>
+      <View style={styles.authorPrimaryText}>
+        <ThemedText type="smallBold" numberOfLines={1}>
+          {name}
+        </ThemedText>
+        <ThemedText type="small" themeColor="textSecondary">
+          {count} finished
+        </ThemedText>
+      </View>
+    </>
+  );
+  if (uuid) {
+    return (
+      <Link href={{ pathname: '/p/[uuid]', params: { uuid } }} asChild>
+        <Pressable style={styles.authorPrimary}>{inner}</Pressable>
+      </Link>
+    );
+  }
+  return <View style={styles.authorPrimary}>{inner}</View>;
+}
 
-// Five-star (half-step) rating, used in the recap's "what you finished" list.
-function FiveStars({ rating, background }: { rating: number; background: string }) {
+// One most-watched actor: avatar + name + count, with a fanned deck of up to 5
+// of the covers they appeared in this period (a "+m" badge when there are more).
+// Port of web's topActors list item.
+function ActorRow({
+  actor,
+  theme,
+}: {
+  actor: { uuid: string; name: string; photo?: string; count: number; works: RecapMediaItem[] };
+  theme: ReturnType<typeof useTheme>;
+}) {
+  const shown = actor.works.slice(0, 5);
+  const extra = actor.works.length - shown.length;
   return (
-    <View style={{ flexDirection: 'row', gap: 1 }}>
-      {Array.from({ length: 5 }).map((_, i) => {
-        const v = (i + 1) * 2;
-        const filled = rating >= v;
-        const half = rating === v - 1;
-        return (
-          <SymbolView key={i} name={STAR_ICON} tintColor={filled || half ? '#f5a623' : background} size={11} style={half ? { opacity: 0.5 } : undefined} />
-        );
-      })}
-    </View>
+    <Link href={{ pathname: '/p/[uuid]', params: { uuid: actor.uuid } }} asChild>
+      <Pressable style={StyleSheet.flatten([styles.actorRow, { backgroundColor: theme.backgroundSelected }])}>
+        <View style={[styles.actorPhoto, { backgroundColor: theme.background }]}>
+          {actor.photo ? (
+            <Image source={{ uri: actor.photo }} style={StyleSheet.absoluteFill} contentFit="cover" />
+          ) : (
+            <SymbolView name={PERSON_ICON} tintColor={theme.textSecondary} size={16} />
+          )}
+        </View>
+        <View style={styles.actorBody}>
+          <ThemedText type="small" numberOfLines={1} style={styles.actorName}>
+            {actor.name}
+          </ThemedText>
+          <ThemedText type="small" themeColor="textSecondary">
+            {actor.count} {actor.count === 1 ? 'title' : 'titles'}
+          </ThemedText>
+        </View>
+        <View style={styles.actorWorks}>
+          {shown.map((w, i) => (
+            <View
+              key={w.id}
+              style={[
+                styles.actorWorkCover,
+                {
+                  marginLeft: i === 0 ? 0 : -10,
+                  transform: [{ rotate: `${(i - (shown.length - 1) / 2) * 8}deg` }],
+                  zIndex: i,
+                  backgroundColor: theme.background,
+                },
+              ]}>
+              {w.coverUrl ? <Image source={{ uri: w.coverUrl }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
+              {i === shown.length - 1 && extra > 0 && (
+                <View style={styles.actorWorkMore}>
+                  <Text style={styles.actorWorkMoreText}>+{extra}</Text>
+                </View>
+              )}
+            </View>
+          ))}
+        </View>
+      </Pressable>
+    </Link>
   );
 }
 
@@ -1157,26 +1439,218 @@ const styles = StyleSheet.create({
     fontSize: 12,
     minWidth: 96,
   },
-  includeAuthorRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.one,
-  },
-  authorBox: {
-    borderRadius: Spacing.two,
-    padding: Spacing.three,
-  },
-  authorBoxLabel: {
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginBottom: Spacing.two,
-  },
-  authorRow: {
+  sectionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two,
   },
+  exportPreview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  exportPreviewCover: {
+    width: 16,
+    height: 22,
+    borderRadius: 2,
+  },
+  // Hero band — deliberately a fixed dark surface (not a theme token) so the
+  // Wrapped-style cover mosaic reads the same in light and dark, matching web.
+  hero: {
+    borderRadius: Spacing.three,
+    overflow: 'hidden',
+    backgroundColor: '#15131f',
+    minHeight: 132,
+    justifyContent: 'center',
+  },
+  heroMosaic: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    opacity: 0.4,
+  },
+  heroTile: {
+    width: '16.666%',
+    aspectRatio: 1,
+  },
+  heroScrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(21,19,31,0.6)',
+  },
+  heroContent: {
+    padding: Spacing.four,
+    gap: Spacing.three,
+  },
+  heroEmpty: {
+    color: 'rgba(255,255,255,0.7)',
+    fontSize: 14,
+  },
+  heroCountRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: Spacing.two,
+  },
+  heroCount: {
+    color: '#ffffff',
+    fontSize: 52,
+    fontWeight: '800',
+    lineHeight: 54,
+  },
+  heroCountLabel: {
+    color: 'rgba(255,255,255,0.6)',
+    fontSize: 11,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  heroChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+  },
+  heroChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: Spacing.four,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.15)',
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    paddingVertical: 5,
+    paddingLeft: Spacing.two,
+    paddingRight: Spacing.two + 2,
+  },
+  heroChipValue: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  heroChipLabel: {
+    color: 'rgba(255,255,255,0.7)',
+    fontSize: 12,
+  },
+  recapSubheaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+    marginBottom: Spacing.two,
+  },
+  recapSubheaderText: {
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  authorRowWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: Spacing.three,
+  },
+  authorPrimary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  authorPrimaryText: {
+    minWidth: 0,
+  },
   authorPhoto: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  authorSecondary: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: Spacing.three,
+    flexShrink: 1,
+  },
+  authorSecondaryText: {
+    fontSize: 12,
+  },
+  finishedGroupLabel: {
+    fontWeight: '700',
+    marginBottom: Spacing.two,
+  },
+  finishedGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+  },
+  finishedCard: {
+    width: '22%',
+    gap: 4,
+  },
+  finishedCoverWrap: {
+    width: '100%',
+    aspectRatio: 2 / 3,
+    borderRadius: Spacing.one,
+    overflow: 'hidden',
+  },
+  finishedTypeBadge: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  finishedRatingBadge: {
+    position: 'absolute',
+    bottom: 3,
+    left: 3,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    borderRadius: Spacing.four,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+  },
+  finishedRatingText: {
+    color: '#ffffff',
+    fontSize: 9,
+    fontWeight: '700',
+  },
+  finishedFallback: {
+    padding: 4,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  finishedFallbackTitle: {
+    color: '#ffffff',
+    fontSize: 9,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  finishedCardTitle: {
+    fontSize: 11,
+    lineHeight: 14,
+  },
+  finishedCardMeta: {
+    fontSize: 10,
+  },
+  actorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    borderRadius: Spacing.two,
+    padding: Spacing.two,
+  },
+  actorPhoto: {
     width: 40,
     height: 40,
     borderRadius: 20,
@@ -1184,27 +1658,38 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  finishedList: {
-    borderWidth: 1,
-    borderRadius: Spacing.two,
-    overflow: 'hidden',
+  actorBody: {
+    flex: 1,
+    minWidth: 0,
   },
-  finishedRow: {
+  actorName: {
+    fontWeight: '600',
+  },
+  actorWorks: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.two,
-    padding: Spacing.two,
+    paddingLeft: 6,
   },
-  finishedCover: {
-    width: 30,
-    height: 44,
-    borderRadius: 4,
+  actorWorkCover: {
+    width: 20,
+    height: 28,
+    borderRadius: 2,
     overflow: 'hidden',
   },
-  finishedDate: {
-    fontSize: 11,
-    width: 48,
-    textAlign: 'right',
+  actorWorkMore: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actorWorkMoreText: {
+    color: '#ffffff',
+    fontSize: 9,
+    fontWeight: '700',
   },
   ratingTypeRow: {
     flexDirection: 'row',

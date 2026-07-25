@@ -45,12 +45,14 @@ const PILL_COLORS = {
 };
 
 // route.name -> label + icon, in the fixed visual order nons-library uses
-// (Home, Discover, Library, Profile) — independent of file/registration
-// order, same trick as nons-native's own tab bar (state.routes.findIndex).
+// (Home, Discover, Library, Statistics, Profile) — independent of file/
+// registration order, same trick as nons-native's own tab bar
+// (state.routes.findIndex).
 const TAB_ORDER: { name: string; label: string; icon: SymbolViewProps['name'] }[] = [
   { name: 'home', label: 'Home', icon: { ios: 'house', android: 'home', web: 'home' } },
   { name: 'discover', label: 'Discover', icon: { ios: 'safari', android: 'explore', web: 'explore' } },
   { name: 'index', label: 'Library', icon: { ios: 'books.vertical', android: 'collections_bookmark', web: 'collections_bookmark' } },
+  { name: 'statistics', label: 'Statistics', icon: { ios: 'calendar', android: 'calendar_month', web: 'calendar_month' } },
   { name: 'user', label: 'Profile', icon: { ios: 'person.circle', android: 'account_circle', web: 'account_circle' } },
 ];
 
@@ -90,7 +92,7 @@ function TabButton({
       {avatar ? (
         <Image source={{ uri: avatar }} style={styles.avatar} contentFit="cover" />
       ) : (
-        <SymbolView name={icon} tintColor={focused ? colors.text : colors.textMuted} size={22} />
+        <SymbolView name={icon} tintColor={focused ? colors.text : colors.textMuted} size={20} />
       )}
       <Text style={[styles.tabLabel, { color: focused ? colors.text : colors.textMuted }]}>{label}</Text>
     </AnimatedPressable>
@@ -166,11 +168,11 @@ const styles = StyleSheet.create({
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    gap: 1,
     borderRadius: 999,
     borderWidth: 1,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two + 2,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: Spacing.two,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.25,
@@ -179,20 +181,20 @@ const styles = StyleSheet.create({
   },
   tabButton: {
     alignItems: 'center',
-    gap: 4,
-    borderRadius: Spacing.four,
+    gap: 3,
+    borderRadius: Spacing.three,
     borderWidth: 1,
     borderColor: 'transparent',
-    paddingHorizontal: Spacing.three - 2,
-    paddingVertical: Spacing.one + 2,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.one + 1,
   },
   tabLabel: {
     fontSize: 10,
     fontWeight: '500',
   },
   avatar: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
   },
 });

@@ -14,7 +14,7 @@ import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/contexts/auth-context';
 import { useTheme } from '@/hooks/use-theme';
 import type { ActivityEvent } from '@/lib/activity';
-import { libraryFetch, NONS_LOGIN_URL } from '@/lib/api';
+import { libraryFetch, NONS_APP_URL } from '@/lib/api';
 import { MediaType, NONS_PRIMARY, statusLabel, STATUS_COLOR, TYPE_SYMBOL } from '@/lib/media';
 import {
   Challenge,
@@ -306,7 +306,7 @@ export function ProfileContent({ usernameOverride }: { usernameOverride?: string
             </View>
             <ThemedText themeColor="textSecondary">@{profile.handle}</ThemedText>
             <Pressable
-              onPress={() => Linking.openURL(`${NONS_LOGIN_URL}/u/${encodeURIComponent(profile.handle)}`)}
+              onPress={() => Linking.openURL(`${NONS_APP_URL}/u/${encodeURIComponent(profile.handle)}`)}
               style={styles.nonsLink}
               hitSlop={6}>
               <SymbolView name={OPEN_ICON} tintColor={NONS_PRIMARY} size={13} />

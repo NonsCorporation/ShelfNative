@@ -1,23 +1,25 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { Link } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import CommentSheet from '@/components/comment-sheet';
+import { ReactionBanner } from '@/components/reaction-banner';
 import { Tappable } from '@/components/tappable';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { ActivityEvent, challengeEventGoalText, challengeEventTitle, relativeTime } from '@/lib/activity';
+import { ActivityEvent, ReactionPayload, challengeEventGoalText, challengeEventTitle, relativeTime } from '@/lib/activity';
+import { getCommentCounts } from '@/lib/comments';
+import { addLike, getLikeStatus, removeLike } from '@/lib/likes';
 import { NONS_PRIMARY } from '@/lib/media';
 
 import type { FriendInfo } from './activity-card';
 
 const RIBBON_ICON = { ios: 'rosette' as const, android: 'military_tech' as const, web: 'military_tech' as const };
-const HEART_FILLED_ICON = { ios: 'heart.fill' as const, android: 'favorite' as const, web: 'favorite' as const };
-const HEART_OUTLINE_ICON = { ios: 'heart' as const, android: 'favorite_border' as const, web: 'favorite_border' as const };
-const COMMENT_ICON = { ios: 'bubble.left' as const, android: 'chat_bubble_outline' as const, web: 'chat_bubble_outline' as const };
 
 // Feed card for 'challenge_joined' events — mirrors nons-library's
 // ChallengeActivityCard.tsx: same avatar/name/timestamp header as
@@ -31,15 +33,56 @@ export function ChallengeActivityCard({
   friend,
   isMe,
   myAvatar,
+  reactionPayload,
 }: {
   event: ActivityEvent;
   friend?: FriendInfo;
   isMe: boolean;
   myAvatar?: string;
+  /** Someone the viewer knows liked/commented on this (someone else's) post —
+   *  rendered as a banner above the author row, same as web's ReactionBanner. */
+  reactionPayload?: ReactionPayload;
 }) {
   const theme = useTheme();
   const [liked, setLiked] = useState(false);
+  const [likeCount, setLikeCount] = useState(0);
+  const [likeBusy, setLikeBusy] = useState(false);
+  const [commentCount, setCommentCount] = useState(0);
+  const [commentSheetOpen, setCommentSheetOpen] = useState(false);
   const challenge = event.challenge;
+
+  useEffect(() => {
+    let cancelled = false;
+    getLikeStatus(event.post_id).then((s) => {
+      if (cancelled) return;
+      setLiked(s.liked);
+      setLikeCount(s.count);
+    });
+    getCommentCounts([event.post_id]).then((counts) => {
+      if (cancelled) return;
+      setCommentCount(counts[String(event.post_id)] ?? 0);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [event.post_id]);
+
+  const toggleLike = useCallback(async () => {
+    if (likeBusy) return;
+    setLikeBusy(true);
+    const next = !liked;
+    setLiked(next);
+    setLikeCount((c) => c + (next ? 1 : -1));
+    try {
+      await (next ? addLike(event.post_id) : removeLike(event.post_id));
+    } catch {
+      setLiked(!next);
+      setLikeCount((c) => c + (next ? -1 : 1));
+    } finally {
+      setLikeBusy(false);
+    }
+  }, [liked, likeBusy, event.post_id]);
+
   if (!challenge) return null;
 
   const displayName = isMe ? 'You' : friend?.name || friend?.username || 'Someone';
@@ -48,7 +91,10 @@ export function ChallengeActivityCard({
   const goalText = challengeEventGoalText(event);
 
   return (
+    <>
     <ThemedView type="backgroundElement" style={styles.card}>
+      {reactionPayload && <ReactionBanner payload={reactionPayload} />}
+
       <View style={styles.header}>
         <Image
           source={avatarUrl ? { uri: avatarUrl } : undefined}
@@ -91,16 +137,31 @@ export function ChallengeActivityCard({
       </Link>
 
       <View style={[styles.footer, { borderTopColor: theme.backgroundSelected }]}>
-        <Tappable onPress={() => setLiked((v) => !v)} scaleTo={0.9} style={styles.footerButton}>
-          <SymbolView name={liked ? HEART_FILLED_ICON : HEART_OUTLINE_ICON} tintColor={liked ? NONS_PRIMARY : theme.textSecondary} size={16} />
-          <Text style={[styles.footerButtonText, { color: liked ? NONS_PRIMARY : theme.textSecondary }]}>Like</Text>
+        <Tappable onPress={toggleLike} scaleTo={0.9} style={styles.footerButton}>
+          <Ionicons
+            name="chevron-up"
+            color={liked ? NONS_PRIMARY : theme.textSecondary}
+            size={16}
+            style={liked && styles.likedIconShift}
+          />
+          {likeCount > 0 && (
+            <Text style={[styles.footerButtonText, { color: liked ? NONS_PRIMARY : theme.textSecondary }]}>{likeCount}</Text>
+          )}
         </Tappable>
-        <Pressable style={styles.footerButton}>
-          <SymbolView name={COMMENT_ICON} tintColor={theme.textSecondary} size={16} />
-          <Text style={[styles.footerButtonText, { color: theme.textSecondary }]}>Comment</Text>
+        <Pressable onPress={() => setCommentSheetOpen(true)} style={styles.footerButton}>
+          <Ionicons name="chatbubble-outline" color={theme.textSecondary} size={16} />
+          {commentCount > 0 && <Text style={[styles.footerButtonText, { color: theme.textSecondary }]}>{commentCount}</Text>}
         </Pressable>
       </View>
     </ThemedView>
+
+    <CommentSheet
+      postId={event.post_id}
+      visible={commentSheetOpen}
+      onClose={() => setCommentSheetOpen(false)}
+      onCountChange={setCommentCount}
+    />
+    </>
   );
 }
 
@@ -183,5 +244,8 @@ const styles = StyleSheet.create({
   footerButtonText: {
     fontSize: 13,
     fontWeight: '600',
+  },
+  likedIconShift: {
+    transform: [{ translateY: -2 }],
   },
 });

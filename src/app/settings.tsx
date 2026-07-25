@@ -12,7 +12,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { FEED_BLOCKS, FeedBlock, usePreferences } from '@/contexts/preferences-context';
 import { ThemeMode, useThemeMode } from '@/contexts/theme-context';
 import { useTheme } from '@/hooks/use-theme';
-import { NONS_LOGIN_URL } from '@/lib/api';
+import { NONS_APP_URL } from '@/lib/api';
 import { NONS_PRIMARY } from '@/lib/media';
 
 const BACK_ICON = { ios: 'chevron.left' as const, android: 'arrow_back' as const, web: 'arrow_back' as const };
@@ -86,10 +86,19 @@ export default function SettingsScreen() {
                 Nons account
               </ThemedText>
               <Pressable
-                onPress={() => Linking.openURL(`${NONS_LOGIN_URL}/u/${user.username}/edit`)}
+                onPress={() => Linking.openURL(`${NONS_APP_URL}/u/${user.username}/edit`)}
                 style={[styles.linkRow, { borderColor: theme.backgroundSelected }]}>
                 <ThemedText type="small" style={styles.linkRowText}>
                   Edit profile on nons
+                </ThemedText>
+                <SymbolView name={OPEN_ICON} tintColor={theme.textSecondary} size={14} />
+              </Pressable>
+
+              <Pressable
+                onPress={() => Linking.openURL(NONS_APP_URL)}
+                style={[styles.linkRow, { borderColor: theme.backgroundSelected }]}>
+                <ThemedText type="small" style={styles.linkRowText}>
+                  Go to Nons
                 </ThemedText>
                 <SymbolView name={OPEN_ICON} tintColor={theme.textSecondary} size={14} />
               </Pressable>

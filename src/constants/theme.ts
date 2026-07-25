@@ -66,11 +66,10 @@ export const Spacing = {
 
 // How much bottom padding a scrollable screen needs so its last content
 // clears the floating pill tab bar (see components/custom-tab-bar.tsx) —
-// the pill's own height (~71: icon + label + both paddings) plus its bottom
-// offset from the screen edge (safe-area inset, at least Spacing.two, plus
-// another Spacing.two — see custom-tab-bar.tsx's `wrap` style), plus a little
-// breathing room. These are pre-existing values that undercounted the actual
-// floating bar (it used to be a plain docked bar), which is why content like
-// the library's "Showing X of Y" footer was ending up hidden behind it.
-export const BottomTabInset = Platform.select({ ios: 130, android: 115 }) ?? 0;
+// the pill's own height (~62: icon + label + both paddings, trimmed down
+// from the four-button bar to fit five) plus its bottom offset from the
+// screen edge (safe-area inset, at least Spacing.two, plus another
+// Spacing.two — see custom-tab-bar.tsx's `wrap` style), plus a little
+// breathing room.
+export const BottomTabInset = Platform.select({ ios: 120, android: 105 }) ?? 0;
 export const MaxContentWidth = 800;
