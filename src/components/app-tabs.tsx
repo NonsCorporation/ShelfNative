@@ -15,9 +15,9 @@ export default function AppTabs() {
       // with a slight lateral shift, closer to how iOS itself animates tab
       // switches than a hard cut.
       screenOptions={{ headerShown: false, animation: 'shift' }}>
-      <Tabs.Screen name="home" options={{ title: 'Home' }} />
+      <Tabs.Screen name="index" options={{ title: 'Home' }} />
       <Tabs.Screen name="discover" options={{ title: 'Discover' }} />
-      <Tabs.Screen name="index" options={{ title: 'Library' }} />
+      <Tabs.Screen name="library" options={{ title: 'Library' }} />
       <Tabs.Screen name="statistics" options={{ title: 'Statistics' }} />
       <Tabs.Screen name="user" options={{ title: 'Profile' }} />
     </Tabs>

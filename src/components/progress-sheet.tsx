@@ -1,22 +1,32 @@
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Dimensions,
   type GestureResponderEvent,
+  Keyboard,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import Animated, {
+  Easing,
+  Extrapolation,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SkeletonBlock } from '@/components/skeleton';
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { libraryFetch } from '@/lib/api';
@@ -25,9 +35,14 @@ import { MediaType, NONS_PRIMARY } from '@/lib/media';
 const CLOSE_ICON = { ios: 'xmark' as const, android: 'close' as const, web: 'close' as const };
 const CHEVRON_DOWN_ICON = { ios: 'chevron.down' as const, android: 'expand_more' as const, web: 'expand_more' as const };
 const INFO_ICON = { ios: 'info.circle' as const, android: 'info' as const, web: 'info' as const };
-const CHECKBOX_ON_ICON = { ios: 'checkmark.square.fill' as const, android: 'check_box' as const, web: 'check_box' as const };
-const CHECKBOX_OFF_ICON = { ios: 'square' as const, android: 'check_box_outline_blank' as const, web: 'check_box_outline_blank' as const };
 const FINISH_ICON = { ios: 'checkmark.circle.fill' as const, android: 'done_all' as const, web: 'done_all' as const };
+
+// Approximates the iOS keyboard's own animation curve, so the sheet travels
+// with the keyboard instead of easing on a visibly different arc.
+const KEYBOARD_EASING = Easing.bezier(0.17, 0.59, 0.4, 0.77);
+// Android's keyboardDidShow fires once the keyboard is already up and carries
+// no duration, so we animate over a close-enough default instead.
+const ANDROID_KEYBOARD_DURATION = 220;
 
 // Series episodes from GET /api/media/:id/episodes (grouped by season) —
 // mirrors nons-library-server's media_model.Episode / MediaOne.tsx's Episode.
@@ -89,7 +104,13 @@ export function ProgressSheet({
   onProgressChange?: (update: ProgressUpdate) => void;
 }) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const isBook = mediaType === 'book';
+  // Scrolls the note field into view once the sheet has shrunk around the
+  // keyboard (see below) — the note card is the last thing in the body, so
+  // scrollToEnd puts it right above the keyboard.
+  const bodyRef = useRef<ScrollView>(null);
 
   const [mode, setMode] = useState<'pages' | 'pct'>('pages');
   const [page, setPage] = useState('');
@@ -105,6 +126,81 @@ export function ProgressSheet({
   // The episode whose info card is showing, anchored to the tapped corner
   // button.
   const [info, setInfo] = useState<{ ep: Episode; x: number; y: number } | null>(null);
+
+  // Keyboard handling, same approach (and for the same reasons) as
+  // comment-sheet.tsx: KeyboardAvoidingView is unreliable inside a RN <Modal>
+  // — on Android the Modal is its own Dialog window that never receives the
+  // Activity's adjustResize, and on iOS a fixed-height sheet plus KAV padding
+  // just overflows. So we measure the keyboard ourselves, then shrink the
+  // sheet to fit above it and lift it by that amount, which keeps the note
+  // field visible instead of buried behind the keyboard.
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  // Android's edge-to-edge keyboard height excludes the gesture/nav bar, so
+  // lifting by it alone leaves the field short by that bar's height. Held in
+  // state rather than read live because insets.bottom collapses toward 0
+  // while the keyboard is open.
+  const [restingBottomInset, setRestingBottomInset] = useState(insets.bottom);
+  useEffect(() => {
+    // IIFE, not a direct call: react-hooks/set-state-in-effect flags setState
+    // invoked straight from an effect body (same convention as comment-sheet).
+    (() => {
+      if (keyboardHeight === 0 && insets.bottom > 0) setRestingBottomInset(insets.bottom);
+    })();
+  }, [keyboardHeight, insets.bottom]);
+
+  // How long the keyboard itself takes to travel — iOS reports it on the
+  // will* events, so the sheet can animate over exactly the same window. Held
+  // in a ref (not state) because it's only ever read when starting the
+  // animation below, and shouldn't itself trigger a render.
+  const keyboardDurationRef = useRef(250);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const show = Keyboard.addListener(showEvent, (e) => {
+      keyboardDurationRef.current = e.duration || ANDROID_KEYBOARD_DURATION;
+      setKeyboardHeight(e.endCoordinates.height);
+    });
+    const hide = Keyboard.addListener(hideEvent, (e) => {
+      keyboardDurationRef.current = e?.duration || ANDROID_KEYBOARD_DURATION;
+      setKeyboardHeight(0);
+    });
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+
+  const keyboardLift =
+    keyboardHeight > 0 && Platform.OS === 'android' ? keyboardHeight + restingBottomInset : keyboardHeight;
+
+  // The sheet's resize/lift runs on the UI thread via Reanimated rather than
+  // as a plain re-render — a re-render snaps to the new layout in one frame
+  // while the keyboard is still sliding, which is the jump this smooths out.
+  // `lift` is the travel in px; `openness` (0→1) drives everything that just
+  // needs to cross-fade between the closed and open resting states.
+  const lift = useSharedValue(0);
+  const openness = useSharedValue(0);
+  useEffect(() => {
+    const config = { duration: keyboardDurationRef.current, easing: KEYBOARD_EASING };
+    lift.value = withTiming(keyboardLift, config);
+    openness.value = withTiming(keyboardLift > 0 ? 1 : 0, config);
+  }, [keyboardLift, lift, openness]);
+
+  // Heights are concrete numbers, never '%' strings — the parent has no
+  // definite height for Yoga to resolve a percentage against. Closed
+  // keyboard: a generous 88% of the window. Open: exactly what fits between
+  // the top inset and the keyboard, so the sheet never overflows and the note
+  // stays on screen.
+  const maxSheetHeight = windowHeight * 0.88;
+  const restingBottomPadding = Math.max(restingBottomInset, Spacing.three);
+  const wrapAnimatedStyle = useAnimatedStyle(() => ({ paddingBottom: lift.value }));
+  const sheetAnimatedStyle = useAnimatedStyle(() => ({
+    height: Math.min(maxSheetHeight, windowHeight - lift.value - insets.top - Spacing.two),
+    // Eased rather than switched, so the safe-area padding the sheet no longer
+    // needs once it's lifted clear of the bottom edge fades out in step.
+    paddingBottom: interpolate(openness.value, [0, 1], [restingBottomPadding, Spacing.three], Extrapolation.CLAMP),
+  }));
 
   useEffect(() => {
     if (!visible) return;
@@ -241,29 +337,55 @@ export function ProgressSheet({
     [episodes, onProgressChange]
   );
 
-  const win = Dimensions.get('window');
   const overColor = '#e07070';
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      {/* Backdrop is an absolute fill *behind* the sheet, not a flex sibling —
+          as a flex:1 sibling it would steal half the modal height, leaving the
+          sheet to overflow its container with nothing clean for the keyboard
+          lift to move. The padded flex column below owns the full window:
+          it bottom-anchors the sheet and lifts it clear of the keyboard. */}
       <Pressable style={styles.modalBackdrop} onPress={onClose} />
-      <SafeAreaView style={styles.sheetWrap} edges={['bottom']} pointerEvents="box-none">
-        <ThemedView type="backgroundElement" style={[styles.sheet, styles.progressSheet]}>
+      <Animated.View style={[styles.sheetWrap, wrapAnimatedStyle]} pointerEvents="box-none">
+        {/* Animated.View rather than ThemedView — the height/padding here are
+            driven on the UI thread, so the background colour is applied
+            directly instead of going through the themed wrapper. */}
+        <Animated.View
+          style={[styles.sheet, { backgroundColor: theme.backgroundElement }, sheetAnimatedStyle]}>
           <View style={styles.sheetHeader}>
             <View style={styles.sheetHeaderText}>
-              <ThemedText type="smallBold">Update progress</ThemedText>
+              <ThemedText type="smallBold" style={styles.sheetTitle}>
+                Update progress
+              </ThemedText>
               {title ? (
                 <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
                   {title}
                 </ThemedText>
               ) : null}
             </View>
+            {/* Compact "done with it" chip, right in the header — the thing
+                people most often open this sheet to reach, so it shouldn't
+                take scrolling past progress/notes to find. */}
+            <Pressable
+              onPress={onFinish}
+              style={[styles.finishChip, { borderColor: NONS_PRIMARY, backgroundColor: `${NONS_PRIMARY}1a` }]}>
+              <SymbolView name={FINISH_ICON} tintColor={NONS_PRIMARY} size={14} />
+              <Text style={[styles.finishChipText, { color: NONS_PRIMARY }]}>Finished</Text>
+            </Pressable>
             <Pressable onPress={onClose} hitSlop={8} style={styles.sheetCloseButton}>
               <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={18} />
             </Pressable>
           </View>
 
-          <ScrollView style={styles.body} keyboardShouldPersistTaps="handled">
+          {/* flex:1 (not a maxHeight cap) — the sheet above now has a concrete
+              height, so the body fills exactly the space left under the
+              header, and shrinks with the sheet when the keyboard opens. */}
+          <ScrollView
+            ref={bodyRef}
+            style={styles.body}
+            contentContainerStyle={styles.bodyContent}
+            keyboardShouldPersistTaps="handled">
             {/* Book: current page/percent + progress bar. */}
             {isBook && (
               <View style={[styles.card, { backgroundColor: theme.background }]}>
@@ -301,9 +423,11 @@ export function ProgressSheet({
                     ]}
                   />
                   {mode === 'pages' && total > 0 && (
-                    <Text style={{ color: isOver ? overColor : theme.textSecondary }}> / {total}</Text>
+                    <Text style={[styles.progressInputSuffix, { color: isOver ? overColor : theme.textSecondary }]}> / {total}</Text>
                   )}
-                  {mode === 'pct' && validInput && <Text style={{ color: theme.textSecondary }}>{Math.round(pct)}%</Text>}
+                  {mode === 'pct' && validInput && (
+                    <Text style={[styles.progressInputSuffix, { color: theme.textSecondary }]}>{Math.round(pct)}%</Text>
+                  )}
                 </View>
 
                 <View style={[styles.progressTrack, { backgroundColor: theme.backgroundSelected }]}>
@@ -362,7 +486,7 @@ export function ProgressSheet({
                                           ? { backgroundColor: `${NONS_PRIMARY}33`, borderColor: NONS_PRIMARY }
                                           : { borderColor: theme.backgroundElement },
                                       ]}>
-                                      <Text style={{ color: watched ? NONS_PRIMARY : theme.textSecondary, fontSize: 12, fontWeight: '600' }}>
+                                      <Text style={{ color: watched ? NONS_PRIMARY : theme.textSecondary, fontSize: 14, fontWeight: '600' }}>
                                         {ep.number}
                                       </Text>
                                     </Pressable>
@@ -408,6 +532,13 @@ export function ProgressSheet({
                 }}
                 placeholder="A quick thought at this point…"
                 placeholderTextColor={theme.textSecondary}
+                // The note card is the last thing in the body, so scrolling to
+                // the end parks it just above the keyboard. Deferred until the
+                // sheet has finished shrinking around the keyboard — scrolling
+                // mid-animation lands against a layout that's still moving.
+                onFocus={() =>
+                  setTimeout(() => bodyRef.current?.scrollToEnd({ animated: true }), keyboardDurationRef.current)
+                }
                 multiline
                 numberOfLines={2}
                 style={[styles.noteInput, { backgroundColor: theme.backgroundSelected, color: theme.text }]}
@@ -432,29 +563,14 @@ export function ProgressSheet({
                   <Text style={[styles.saveButtonText, { color: theme.text }]}>{saving ? 'Saving…' : saved ? 'Saved' : 'Save note'}</Text>
                 </Pressable>
               )}
-              <Pressable onPress={() => setShare((v) => !v)} style={styles.shareRow} hitSlop={8}>
-                <SymbolView name={share ? CHECKBOX_ON_ICON : CHECKBOX_OFF_ICON} tintColor={share ? NONS_PRIMARY : theme.textSecondary} size={16} />
-                <ThemedText type="small" themeColor="textSecondary">
-                  Share to feed
-                </ThemedText>
-              </Pressable>
-            </View>
-
-            {/* The "done with it" action — kept visually separate and
-                prominent so it isn't mistaken for the update-progress button
-                above. */}
-            <View style={[styles.finishSection, { borderTopColor: theme.backgroundSelected }]}>
-              <ThemedText type="small" themeColor="textSecondary" style={styles.finishHint}>
-                {isBook ? 'Finished the book?' : 'Finished the series?'}
-              </ThemedText>
-              <Pressable onPress={onFinish} style={[styles.finishButton, { borderColor: NONS_PRIMARY, backgroundColor: `${NONS_PRIMARY}1a` }]}>
-                <SymbolView name={FINISH_ICON} tintColor={NONS_PRIMARY} size={18} />
-                <Text style={[styles.finishButtonText, { color: NONS_PRIMARY }]}>I&apos;m finished</Text>
-              </Pressable>
+              <View style={styles.shareRow}>
+                <ThemedText type="small">Share to feed</ThemedText>
+                <Switch value={share} onValueChange={setShare} trackColor={{ true: NONS_PRIMARY }} />
+              </View>
             </View>
           </ScrollView>
-        </ThemedView>
-      </SafeAreaView>
+        </Animated.View>
+      </Animated.View>
 
       {/* Episode info card, anchored to the tapped corner button, clamped to
           the screen. A transparent backdrop dismisses it on a tap anywhere. */}
@@ -465,8 +581,8 @@ export function ProgressSheet({
             style={[
               styles.infoCard,
               {
-                left: Math.min(Math.max(info.x - 8, 8), win.width - 232),
-                top: Math.min(info.y + 6, win.height - 200),
+                left: Math.min(Math.max(info.x - 8, 8), windowWidth - 232),
+                top: Math.min(info.y + 6, windowHeight - 200),
                 backgroundColor: theme.backgroundElement,
                 borderColor: theme.backgroundSelected,
               },
@@ -495,24 +611,22 @@ export function ProgressSheet({
 
 const styles = StyleSheet.create({
   modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-  },
-  sheetWrap: {
     position: 'absolute',
+    top: 0,
     left: 0,
     right: 0,
     bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+  },
+  sheetWrap: {
+    flex: 1,
+    justifyContent: 'flex-end',
   },
   sheet: {
     borderTopLeftRadius: Spacing.four,
     borderTopRightRadius: Spacing.four,
     paddingTop: Spacing.three,
     paddingHorizontal: Spacing.four,
-    paddingBottom: Spacing.four,
-  },
-  progressSheet: {
-    maxHeight: '85%',
   },
   sheetHeader: {
     flexDirection: 'row',
@@ -526,11 +640,20 @@ const styles = StyleSheet.create({
     minWidth: 0,
     gap: 2,
   },
+  sheetTitle: {
+    fontSize: 17,
+    lineHeight: 22,
+  },
   sheetCloseButton: {
     padding: Spacing.one,
   },
   body: {
-    gap: Spacing.three,
+    flex: 1,
+  },
+  // Lets the note card scroll clear of the keyboard even when the content is
+  // otherwise short enough to fit — without it scrollToEnd has nowhere to go.
+  bodyContent: {
+    paddingBottom: Spacing.three,
   },
   card: {
     borderRadius: Spacing.three,
@@ -553,29 +676,35 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   modeButton: {
-    paddingHorizontal: Spacing.two + 2,
-    paddingVertical: Spacing.one,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one + 2,
     borderRadius: Spacing.one + 2,
   },
   modeButtonText: {
-    fontSize: 12,
+    fontSize: 13,
   },
   progressInputRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.one,
+    gap: Spacing.two,
   },
   progressInput: {
-    width: 110,
+    width: 130,
+    height: 48,
     borderRadius: Spacing.two,
     borderWidth: 1,
-    paddingHorizontal: Spacing.two + 2,
-    paddingVertical: Spacing.one + 2,
-    fontSize: 14,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 0,
+    fontSize: 17,
+    fontWeight: '600',
+    textAlignVertical: 'center',
+  },
+  progressInputSuffix: {
+    fontSize: 15,
   },
   progressTrack: {
-    height: 6,
-    borderRadius: 3,
+    height: 8,
+    borderRadius: 4,
     overflow: 'hidden',
   },
   progressFill: {
@@ -619,9 +748,9 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   episodeCell: {
-    width: 42,
-    height: 38,
-    borderRadius: Spacing.one,
+    width: 46,
+    height: 44,
+    borderRadius: Spacing.one + 2,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -640,11 +769,11 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   noteInput: {
-    minHeight: 56,
+    minHeight: 64,
     borderRadius: Spacing.two,
-    paddingHorizontal: Spacing.two + 2,
-    paddingVertical: Spacing.two,
-    fontSize: 13,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two + 2,
+    fontSize: 15,
     textAlignVertical: 'top',
   },
   saveButton: {
@@ -652,36 +781,29 @@ const styles = StyleSheet.create({
     borderRadius: Spacing.two,
     borderWidth: 1,
     paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.two,
+    paddingVertical: Spacing.two + 4,
   },
   saveButtonText: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '600',
   },
   shareRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.one,
+    justifyContent: 'space-between',
+    marginTop: Spacing.one,
   },
-  finishSection: {
-    gap: Spacing.two,
-    borderTopWidth: 1,
-    paddingTop: Spacing.three,
-  },
-  finishHint: {
-    textAlign: 'center',
-  },
-  finishButton: {
+  finishChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.two,
-    borderRadius: Spacing.three,
+    gap: Spacing.one,
+    borderRadius: Spacing.four,
     borderWidth: 1,
-    paddingVertical: Spacing.three,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: Spacing.one + 2,
   },
-  finishButtonText: {
-    fontSize: 14,
+  finishChipText: {
+    fontSize: 12,
     fontWeight: '700',
   },
   infoCard: {

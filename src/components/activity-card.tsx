@@ -57,7 +57,7 @@ export function ActivityCard({
   myAvatar?: string;
   myStatus?: ShelfStatus;
   /** Notifies the caller after a successful status change, so it can update
-   *  whatever map it derived `myStatus` from (e.g. home.tsx's myShelf). */
+   *  whatever map it derived `myStatus` from (e.g. (tabs)/index.tsx's myShelf). */
   onStatusChange?: (mediaId: number, status: ShelfStatus) => void;
   /** Someone the viewer knows liked/commented on this (someone else's) post —
    *  rendered as a banner above the author row, same as web's ReactionBanner. */

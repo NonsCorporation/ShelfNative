@@ -271,7 +271,7 @@ export default function DiscoverScreen() {
 
   // The viewer's own shelf, fetched once — same batched-lookup role as web's
   // libraryService.getStatuses, just the whole-shelf fetch shelf-native's
-  // other screens already use (search.tsx, home.tsx).
+  // other screens already use (search.tsx, (tabs)/index.tsx).
   useEffect(() => {
     if (!isAuthenticated) return;
     (async () => {

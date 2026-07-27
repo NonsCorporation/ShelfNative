@@ -121,7 +121,7 @@ function IconToggle({ icon, selected, onPress }: { icon: SymbolViewProps['name']
 // Port of nons-library's /u/[id]/library screen — a read-only, Goodreads-
 // style view of another user's (or your own) full shelf, filterable/
 // sortable server-side via nons-library-server's GET /api/users/:id/shelf.
-// Trimmed down from the "Mine" Library tab ((tabs)/index.tsx): no collection
+// Trimmed down from the "Mine" Library tab ((tabs)/library.tsx): no collection
 // or list creation/editing, since those only make sense on your own shelf.
 export default function UserLibraryScreen() {
   const { id: routeId } = useLocalSearchParams<{ id: string }>();

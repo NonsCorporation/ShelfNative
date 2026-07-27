@@ -1,17 +1,15 @@
+import { Ionicons } from '@expo/vector-icons';
 import type { BottomTabBarProps } from 'expo-router/build/react-navigation/bottom-tabs/types';
 import { GlassView, isGlassEffectAPIAvailable } from 'expo-glass-effect';
 import { Image } from 'expo-image';
-import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Spacing } from '@/constants/theme';
 import { useAuth } from '@/contexts/auth-context';
 import { useThemeMode } from '@/contexts/theme-context';
-
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 // GlassView renders Apple's real iOS 26 Liquid Glass material (UIVisualEffect
 // View) — falls back to a plain View everywhere else, per expo-glass-effect's
@@ -48,17 +46,24 @@ const PILL_COLORS = {
 // (Home, Discover, Library, Statistics, Profile) — independent of file/
 // registration order, same trick as nons-native's own tab bar
 // (state.routes.findIndex).
-const TAB_ORDER: { name: string; label: string; icon: SymbolViewProps['name'] }[] = [
-  { name: 'home', label: 'Home', icon: { ios: 'house', android: 'home', web: 'home' } },
-  { name: 'discover', label: 'Discover', icon: { ios: 'safari', android: 'explore', web: 'explore' } },
-  { name: 'index', label: 'Library', icon: { ios: 'books.vertical', android: 'collections_bookmark', web: 'collections_bookmark' } },
-  { name: 'statistics', label: 'Statistics', icon: { ios: 'calendar', android: 'calendar_month', web: 'calendar_month' } },
-  { name: 'user', label: 'Profile', icon: { ios: 'person.circle', android: 'account_circle', web: 'account_circle' } },
+//
+// Icons are Ionicons rather than SF Symbols/Material Symbols: nons-library's
+// own nav is react-icons/io5, which is this same set, so the app reads as the
+// same product on every platform instead of picking up each OS's house style.
+// The names below are the direct equivalents of Header.tsx's Io*Outline
+// imports (IoHomeOutline, IoCompassOutline, IoLibraryOutline,
+// IoCalendarOutline, IoPersonOutline).
+const TAB_ORDER: { name: string; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+  { name: 'index', label: 'Home', icon: 'home-outline' },
+  { name: 'discover', label: 'Discover', icon: 'compass-outline' },
+  { name: 'library', label: 'Library', icon: 'library-outline' },
+  { name: 'statistics', label: 'Statistics', icon: 'calendar-outline' },
+  { name: 'user', label: 'Profile', icon: 'person-outline' },
 ];
 
-// The selected tab's highlight pill grows in smoothly from slightly smaller
-// than full size, rather than just appearing — reads as the background
-// "expanding" into place on tab change instead of a flat instant swap.
+// Only the selected tab's grey highlight animates — it grows and fades into
+// place behind the icon/label, which themselves stay put. Scaling the whole
+// button (icon and text included) is what read as a "pop" on tap.
 function TabButton({
   focused,
   onPress,
@@ -69,33 +74,42 @@ function TabButton({
 }: {
   focused: boolean;
   onPress: () => void;
-  icon: SymbolViewProps['name'];
+  icon: keyof typeof Ionicons.glyphMap;
   label: string;
   colors: (typeof PILL_COLORS)['light'];
   avatar?: string;
 }) {
-  const scale = useSharedValue(1);
+  // 0 = unselected, 1 = selected. Driving both the scale and the opacity off
+  // one value keeps the grow and the fade in step, and animating on deselect
+  // too means the outgoing tab's highlight shrinks away rather than vanishing.
+  const progress = useSharedValue(focused ? 1 : 0);
 
   useEffect(() => {
-    if (focused) {
-      scale.value = 0.85;
-      scale.value = withTiming(1, { duration: 160, easing: Easing.out(Easing.cubic) });
-    }
-  }, [focused, scale]);
+    progress.value = withTiming(focused ? 1 : 0, { duration: 180, easing: Easing.out(Easing.cubic) });
+  }, [focused, progress]);
 
-  const animatedStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+  const highlightStyle = useAnimatedStyle(() => ({
+    opacity: progress.value,
+    transform: [{ scale: interpolate(progress.value, [0, 1], [0.8, 1]) }],
+  }));
 
   return (
-    <AnimatedPressable
-      onPress={onPress}
-      style={[styles.tabButton, focused && { backgroundColor: colors.activeBg, borderColor: colors.activeBorder }, animatedStyle]}>
+    <Pressable onPress={onPress} style={styles.tabButton}>
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.tabHighlight,
+          { backgroundColor: colors.activeBg, borderColor: colors.activeBorder },
+          highlightStyle,
+        ]}
+      />
       {avatar ? (
         <Image source={{ uri: avatar }} style={styles.avatar} contentFit="cover" />
       ) : (
-        <SymbolView name={icon} tintColor={focused ? colors.text : colors.textMuted} size={20} />
+        <Ionicons name={icon} color={focused ? colors.text : colors.textMuted} size={20} />
       )}
       <Text style={[styles.tabLabel, { color: focused ? colors.text : colors.textMuted }]}>{label}</Text>
-    </AnimatedPressable>
+    </Pressable>
   );
 }
 
@@ -183,10 +197,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 3,
     borderRadius: Spacing.three,
-    borderWidth: 1,
-    borderColor: 'transparent',
     paddingHorizontal: Spacing.two,
     paddingVertical: Spacing.one + 1,
+  },
+  // Sits behind the icon/label as an absolute fill so it can scale on its own
+  // without nudging them — the border lives here (not on tabButton) so an
+  // unselected tab has no border to fade against.
+  tabHighlight: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: Spacing.three,
+    borderWidth: 1,
   },
   tabLabel: {
     fontSize: 10,
