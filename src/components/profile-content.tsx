@@ -8,9 +8,10 @@ import Svg, { Defs, LinearGradient, Line, Polygon, Polyline, Stop } from 'react-
 
 import { ActivityCard } from '@/components/activity-card';
 import { ChallengeActivityCard } from '@/components/challenge-activity-card';
+import { ActivityCardSkeleton, ProfileHeaderSkeleton } from '@/components/skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/contexts/auth-context';
 import { useTheme } from '@/hooks/use-theme';
 import type { ActivityEvent } from '@/lib/activity';
@@ -266,9 +267,12 @@ export function ProfileContent({ usernameOverride }: { usernameOverride?: string
 
   if (loading || authLoading) {
     return (
-      <View style={styles.centered}>
-        <ThemedText themeColor="textSecondary">Loading…</ThemedText>
-      </View>
+      <ScrollView contentContainerStyle={styles.scrollContent}>
+        <ProfileHeaderSkeleton />
+        {Array.from({ length: 3 }).map((_, i) => (
+          <ActivityCardSkeleton key={i} />
+        ))}
+      </ScrollView>
     );
   }
 
@@ -511,12 +515,18 @@ export function ProfileContent({ usernameOverride }: { usernameOverride?: string
             </ThemedText>
           )}
         </View>
-        {postsTotal === 0 ? (
-          !postsLoading && (
-            <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
-              No ratings or reviews yet.
-            </ThemedText>
-          )
+        {postsLoading && posts.length === 0 ? (
+          // Ghost posts rather than an empty gap while the first page loads —
+          // same card shape, so nothing shifts when the real ones arrive.
+          <View>
+            {Array.from({ length: 3 }).map((_, i) => (
+              <ActivityCardSkeleton key={i} />
+            ))}
+          </View>
+        ) : postsTotal === 0 ? (
+          <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
+            No ratings or reviews yet.
+          </ThemedText>
         ) : (
           <View>
             {posts.map((p, i) =>
@@ -630,7 +640,10 @@ const styles = StyleSheet.create({
     maxWidth: MaxContentWidth,
     alignSelf: 'center',
     paddingHorizontal: Spacing.four,
-    paddingBottom: Spacing.six,
+    // This renders on the Profile tab, where the floating pill tab bar
+    // overlays the scroll view — without the inset the last row ("Load more")
+    // ends up underneath it. Harmless on /u/[id], which has no tab bar.
+    paddingBottom: BottomTabInset + Spacing.three,
     gap: Spacing.four,
   },
   card: {

@@ -2,6 +2,14 @@ import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import Animated, {
+  Easing,
+  FadeIn,
+  LinearTransition,
+  useAnimatedStyle,
+  useDerivedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import DateField from '@/components/date-field';
@@ -106,6 +114,14 @@ export default function FinishSheet({ visible, media, onClose, onFinished }: Pro
       return next;
     });
   }, []);
+
+  // Eases the disclosure chevron between 0deg and 180deg instead of snapping,
+  // so it turns with the section it controls. Declared above the early return
+  // below — hooks can't sit after a conditional return.
+  const chevronTurn = useDerivedValue(() =>
+    withTiming(tagsOpen ? 1 : 0, { duration: 220, easing: Easing.out(Easing.cubic) })
+  );
+  const chevronStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${chevronTurn.value * 180}deg` }] }));
 
   if (!media) return null;
 
@@ -232,17 +248,21 @@ export default function FinishSheet({ visible, media, onClose, onFinished }: Pro
             </View>
 
             {taxonomy.length > 0 && (
-              <View style={[styles.tagsBox, { borderColor: theme.backgroundSelected }]}>
+              // layout={LinearTransition}: React Native doesn't animate layout
+              // changes the way CSS transitions do on web, so expanding the
+              // tag list used to snap the sheet to its new height in one
+              // frame. This eases the box between the collapsed and expanded
+              // heights, and the two bodies cross-fade rather than swapping.
+              <Animated.View
+                layout={LinearTransition.duration(220)}
+                style={[styles.tagsBox, { borderColor: theme.backgroundSelected }]}>
                 <Pressable onPress={() => setTagsOpen((v) => !v)} style={styles.tagsHeaderRow}>
                   <ThemedText type="small" style={styles.tagsHeaderLabel}>
                     Tags{selectedTags.size > 0 ? ` (${selectedTags.size})` : ''}
                   </ThemedText>
-                  <SymbolView
-                    name={CHEVRON_DOWN_ICON}
-                    tintColor={theme.textSecondary}
-                    size={14}
-                    style={{ transform: [{ rotate: tagsOpen ? '180deg' : '0deg' }] }}
-                  />
+                  <Animated.View style={chevronStyle}>
+                    <SymbolView name={CHEVRON_DOWN_ICON} tintColor={theme.textSecondary} size={14} />
+                  </Animated.View>
                 </Pressable>
 
                 {!tagsOpen && (
@@ -273,7 +293,7 @@ export default function FinishSheet({ visible, media, onClose, onFinished }: Pro
                 )}
 
                 {tagsOpen && (
-                  <View style={styles.tagsGroupsWrap}>
+                  <Animated.View entering={FadeIn.duration(180)} style={styles.tagsGroupsWrap}>
                     {taxonomy.map((group) => (
                       <View key={group.key} style={styles.tagsGroupBlock}>
                         <ThemedText type="small" themeColor="textSecondary" style={styles.tagsGroupLabel}>
@@ -314,9 +334,9 @@ export default function FinishSheet({ visible, media, onClose, onFinished }: Pro
                         ))}
                       </View>
                     ))}
-                  </View>
+                  </Animated.View>
                 )}
-              </View>
+              </Animated.View>
             )}
 
             <View style={styles.shareRow}>

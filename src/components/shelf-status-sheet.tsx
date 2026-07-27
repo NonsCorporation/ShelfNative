@@ -1,8 +1,9 @@
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BottomSheet } from '@/components/bottom-sheet';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
@@ -53,6 +54,12 @@ export function ShelfStatusSheet<T extends ShelfItemLike>({
   const insets = useSafeAreaInsets();
   const { collections, createCollection } = useCollections();
   const { lists, createList } = useLists();
+  // `item` doubles as the open/closed flag, and it goes null the instant the
+  // sheet is dismissed — which would blank the title out from under the
+  // closing animation. Holding the last non-null one keeps the sheet's
+  // content intact until it has finished sliding away.
+  const [shownItem, setShownItem] = useState<T | null>(item);
+  if (item && item !== shownItem) setShownItem(item);
   const [itemCollectionIds, setItemCollectionIds] = useState<number[]>([]);
   const [creatingCollection, setCreatingCollection] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState('');
@@ -152,13 +159,11 @@ export function ShelfStatusSheet<T extends ShelfItemLike>({
   }, [item, onRemove]);
 
   return (
-    <Modal visible={!!item} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.modalBackdrop} onPress={onClose} />
-      <View style={styles.sheetWrap} pointerEvents="box-none">
-        <ThemedView type="backgroundElement" style={[styles.sheet, { paddingBottom: insets.bottom + Spacing.four }]}>
+    <BottomSheet visible={!!item} onClose={onClose}>
+      <ThemedView type="backgroundElement" style={[styles.sheet, { paddingBottom: insets.bottom + Spacing.four }]}>
           <View style={styles.sheetHeader}>
             <ThemedText type="smallBold" numberOfLines={1} style={styles.sheetTitle}>
-              {item?.title}
+              {shownItem?.title}
             </ThemedText>
             <Pressable onPress={onClose} hitSlop={8}>
               <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={18} />
@@ -327,15 +332,12 @@ export function ShelfStatusSheet<T extends ShelfItemLike>({
               </>
             )}
           </ScrollView>
-        </ThemedView>
-      </View>
-    </Modal>
+      </ThemedView>
+    </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' },
-  sheetWrap: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   sheet: {
     borderTopLeftRadius: Spacing.four,
     borderTopRightRadius: Spacing.four,

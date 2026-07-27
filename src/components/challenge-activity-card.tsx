@@ -34,6 +34,7 @@ export function ChallengeActivityCard({
   isMe,
   myAvatar,
   reactionPayload,
+  fullBleed = false,
 }: {
   event: ActivityEvent;
   friend?: FriendInfo;
@@ -42,6 +43,8 @@ export function ChallengeActivityCard({
   /** Someone the viewer knows liked/commented on this (someone else's) post —
    *  rendered as a banner above the author row, same as web's ReactionBanner. */
   reactionPayload?: ReactionPayload;
+  /** Edge-to-edge feed variant — see ActivityCard's own `fullBleed`. */
+  fullBleed?: boolean;
 }) {
   const theme = useTheme();
   const [liked, setLiked] = useState(false);
@@ -92,7 +95,7 @@ export function ChallengeActivityCard({
 
   return (
     <>
-    <ThemedView type="backgroundElement" style={styles.card}>
+    <ThemedView type="backgroundElement" style={[styles.card, fullBleed && styles.cardFullBleed]}>
       {reactionPayload && <ReactionBanner payload={reactionPayload} />}
 
       <View style={styles.header}>
@@ -172,9 +175,14 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.three,
     gap: Spacing.three,
   },
+  cardFullBleed: {
+    borderRadius: 0,
+  },
   header: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    // Centered, not top-aligned — matches ActivityCard's header so the two
+    // card types line up when interleaved in the same feed.
+    alignItems: 'center',
     gap: Spacing.two,
   },
   avatar: {

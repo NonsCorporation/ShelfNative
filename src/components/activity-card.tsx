@@ -48,6 +48,7 @@ export function ActivityCard({
   myStatus,
   onStatusChange,
   reactionPayload,
+  fullBleed = false,
 }: {
   event: ActivityEvent;
   friend?: FriendInfo;
@@ -62,6 +63,10 @@ export function ActivityCard({
   /** Someone the viewer knows liked/commented on this (someone else's) post —
    *  rendered as a banner above the author row, same as web's ReactionBanner. */
   reactionPayload?: ReactionPayload;
+  /** Drops the rounded corners for feeds that run the card edge to edge —
+   *  a radius there just leaves notches of page background at the screen
+   *  edges. Profile keeps its padded, rounded cards. */
+  fullBleed?: boolean;
 }) {
   const theme = useTheme();
   const [liked, setLiked] = useState(false);
@@ -152,7 +157,7 @@ export function ActivityCard({
 
   return (
     <>
-    <ThemedView type="backgroundElement" style={styles.card}>
+    <ThemedView type="backgroundElement" style={[styles.card, fullBleed && styles.cardFullBleed]}>
       {reactionPayload && <ReactionBanner payload={reactionPayload} />}
 
       {/* Header: avatar + "<Name> <verb> <Title>" + stars/progress + timestamp. */}
@@ -315,9 +320,14 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.three,
     gap: Spacing.three,
   },
+  cardFullBleed: {
+    borderRadius: 0,
+  },
   header: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    // Centered, not top-aligned: the avatar sits level with the "<Name>
+    // finished <Title>" line instead of hanging above it.
+    alignItems: 'center',
     gap: Spacing.two,
   },
   avatar: {

@@ -27,7 +27,7 @@ import { ActivityCardSkeleton } from '@/components/skeleton';
 import { Tappable } from '@/components/tappable';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { Spacing, MaxContentWidth } from '@/constants/theme';
+import { BottomTabInset, Spacing, MaxContentWidth } from '@/constants/theme';
 import { useAuth } from '@/contexts/auth-context';
 import { FEED_BLOCKS, FeedBlock, usePreferences } from '@/contexts/preferences-context';
 import { useTheme } from '@/hooks/use-theme';
@@ -471,6 +471,7 @@ export default function HomeScreen() {
                 isMe={item.user_id === Number(user?.id)}
                 myAvatar={user?.avatar}
                 reactionPayload={resolveReactionPayload(item, friends)}
+                fullBleed
               />
             ) : (
               <ActivityCard
@@ -487,6 +488,7 @@ export default function HomeScreen() {
                   })
                 }
                 reactionPayload={resolveReactionPayload(item, friends)}
+                fullBleed
               />
             )
           }
@@ -499,7 +501,7 @@ export default function HomeScreen() {
               ) : (
                 <View>
                   {Array.from({ length: 4 }).map((_, i) => (
-                    <ActivityCardSkeleton key={i} />
+                    <ActivityCardSkeleton key={i} fullBleed />
                   ))}
                 </View>
               )
@@ -822,13 +824,19 @@ const styles = StyleSheet.create({
     maxWidth: MaxContentWidth,
     alignSelf: 'center',
   },
+  // No horizontal padding here: it would inset the activity cards, and they
+  // read better running the full width of the screen. The header carries its
+  // own padding instead (the empty/footer states center their own content).
   listContent: {
     flexGrow: 1,
-    paddingHorizontal: Spacing.three,
-    paddingBottom: Spacing.six,
+    // BottomTabInset, not a plain spacing step — the tab bar is a floating
+    // pill overlaying the list, so the last row (the "Load more" button) has
+    // to clear its full height plus offset or it sits underneath it.
+    paddingBottom: BottomTabInset + Spacing.three,
   },
   header: {
     paddingTop: Spacing.two,
+    paddingHorizontal: Spacing.three,
     gap: Spacing.three,
   },
   topRow: {

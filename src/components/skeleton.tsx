@@ -25,10 +25,12 @@ export function SkeletonBlock({ style }: { style?: StyleProp<ViewStyle> }) {
 
 // Mirrors ActivityCard: avatar + name/verb lines in the header, then a cover
 // beside a few detail lines — same shape as the real card so the feed
-// doesn't jump when content drops in.
-export function ActivityCardSkeleton() {
+// doesn't jump when content drops in. `fullBleed` matches ActivityCard's own
+// prop: square corners for the edge-to-edge feed, rounded for the padded
+// column on a profile.
+export function ActivityCardSkeleton({ fullBleed = false }: { fullBleed?: boolean }) {
   return (
-    <ThemedView type="backgroundElement" style={cardStyles.card}>
+    <ThemedView type="backgroundElement" style={[cardStyles.card, fullBleed && cardStyles.cardFullBleed]}>
       <View style={cardStyles.header}>
         <SkeletonBlock style={cardStyles.avatar} />
         <View style={cardStyles.headerText}>
@@ -56,6 +58,82 @@ export function ReviewRowSkeleton() {
     <View style={reviewRowStyles.row}>
       <SkeletonBlock style={reviewRowStyles.avatar} />
       <SkeletonBlock style={reviewRowStyles.name} />
+    </View>
+  );
+}
+
+// One grid cell: a poster-shaped cover with a title/byline pair beneath —
+// mirrors the library/search/discover card so a loading grid holds the same
+// footprint the real one will.
+export function MediaCardSkeleton({ width }: { width?: number }) {
+  return (
+    <View style={[gridStyles.cell, width != null && { width }]}>
+      <SkeletonBlock style={gridStyles.cover} />
+      <SkeletonBlock style={gridStyles.title} />
+      <SkeletonBlock style={gridStyles.byline} />
+    </View>
+  );
+}
+
+// A row of `count` grid cells, for screens whose loading state is a grid
+// rather than a feed.
+export function MediaGridSkeleton({ count = 6, cardWidth }: { count?: number; cardWidth?: number }) {
+  return (
+    <View style={gridStyles.grid}>
+      {Array.from({ length: count }).map((_, i) => (
+        <MediaCardSkeleton key={i} width={cardWidth} />
+      ))}
+    </View>
+  );
+}
+
+// Mirrors the list-view row (thumbnail + stacked text lines) used by the
+// library's list mode, search results and a list's items.
+export function MediaRowSkeleton() {
+  return (
+    <View style={rowStyles.row}>
+      <SkeletonBlock style={rowStyles.thumb} />
+      <View style={rowStyles.body}>
+        <SkeletonBlock style={rowStyles.title} />
+        <SkeletonBlock style={rowStyles.meta} />
+        <SkeletonBlock style={rowStyles.metaShort} />
+      </View>
+    </View>
+  );
+}
+
+// Mirrors profile-content's top card: avatar beside name/handle lines, then a
+// stat row — so the profile doesn't pop in from a bare "Loading…" line.
+export function ProfileHeaderSkeleton() {
+  return (
+    <ThemedView type="backgroundElement" style={profileStyles.card}>
+      <View style={profileStyles.headerRow}>
+        <SkeletonBlock style={profileStyles.avatar} />
+        <View style={profileStyles.headerText}>
+          <SkeletonBlock style={profileStyles.name} />
+          <SkeletonBlock style={profileStyles.handle} />
+        </View>
+      </View>
+      <View style={profileStyles.statsRow}>
+        {Array.from({ length: 4 }).map((_, i) => (
+          <SkeletonBlock key={i} style={profileStyles.stat} />
+        ))}
+      </View>
+    </ThemedView>
+  );
+}
+
+// Mirrors a comment row in comment-sheet.tsx: avatar beside a name line and
+// a couple of body lines.
+export function CommentSkeleton() {
+  return (
+    <View style={commentStyles.row}>
+      <SkeletonBlock style={commentStyles.avatar} />
+      <View style={commentStyles.body}>
+        <SkeletonBlock style={commentStyles.name} />
+        <SkeletonBlock style={commentStyles.line} />
+        <SkeletonBlock style={commentStyles.lineShort} />
+      </View>
     </View>
   );
 }
@@ -97,6 +175,9 @@ const cardStyles = StyleSheet.create({
     padding: Spacing.three,
     marginBottom: Spacing.three,
     gap: Spacing.three,
+  },
+  cardFullBleed: {
+    borderRadius: 0,
   },
   header: {
     flexDirection: 'row',
@@ -152,6 +233,134 @@ const cardStyles = StyleSheet.create({
   descLineShort: {
     height: 10,
     width: '60%',
+  },
+});
+
+const gridStyles = StyleSheet.create({
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.three,
+  },
+  cell: {
+    flexGrow: 1,
+    flexBasis: 140,
+    maxWidth: 200,
+    gap: Spacing.two,
+  },
+  cover: {
+    width: '100%',
+    aspectRatio: 2 / 3,
+    borderRadius: Spacing.two,
+  },
+  title: {
+    height: 12,
+    width: '85%',
+  },
+  byline: {
+    height: 10,
+    width: '55%',
+  },
+});
+
+const rowStyles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    gap: Spacing.three,
+    paddingVertical: Spacing.two,
+  },
+  thumb: {
+    width: 52,
+    aspectRatio: 2 / 3,
+    borderRadius: Spacing.one,
+  },
+  body: {
+    flex: 1,
+    minWidth: 0,
+    gap: 8,
+    paddingTop: 4,
+  },
+  title: {
+    height: 14,
+    width: '70%',
+  },
+  meta: {
+    height: 10,
+    width: '45%',
+  },
+  metaShort: {
+    height: 10,
+    width: '30%',
+  },
+});
+
+const profileStyles = StyleSheet.create({
+  card: {
+    borderRadius: Spacing.two,
+    padding: Spacing.three,
+    gap: Spacing.four,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+  },
+  avatar: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+  },
+  headerText: {
+    flex: 1,
+    minWidth: 0,
+    gap: 8,
+  },
+  name: {
+    height: 18,
+    width: '60%',
+  },
+  handle: {
+    height: 12,
+    width: '40%',
+  },
+  statsRow: {
+    flexDirection: 'row',
+    gap: Spacing.four,
+  },
+  stat: {
+    height: 28,
+    flex: 1,
+  },
+});
+
+const commentStyles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+    paddingVertical: Spacing.two,
+  },
+  avatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+  },
+  body: {
+    flex: 1,
+    minWidth: 0,
+    gap: 6,
+    paddingTop: 2,
+  },
+  name: {
+    height: 11,
+    width: '35%',
+  },
+  line: {
+    height: 10,
+    width: '100%',
+  },
+  lineShort: {
+    height: 10,
+    width: '65%',
   },
 });
 
