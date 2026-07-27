@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { Link, useRouter } from 'expo-router';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
-import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -855,25 +855,35 @@ export default function LibraryScreen() {
         libraryFetch('/api/ratings'),
       ]);
       if (!shelfRes.ok) throw new Error(`request failed (${shelfRes.status})`);
-      const shelfData = await shelfRes.json();
-      setItems(shelfData.items ?? []);
-      setTotal(shelfData.total ?? 0);
 
-      if (ratingsRes.ok) {
-        const ratingsData = await ratingsRes.json();
-        const map = new Map<number, RatingInfo>();
+      // Parsed up front so the commit below is one synchronous transition —
+      // an `await` inside startTransition drops everything after it back to
+      // default (blocking) priority.
+      const shelfData = await shelfRes.json();
+      const ratingsData = ratingsRes.ok ? await ratingsRes.json() : null;
+
+      let ratingsMap: Map<number, RatingInfo> | null = null;
+      if (ratingsData) {
+        ratingsMap = new Map<number, RatingInfo>();
         for (const r of ratingsData.items ?? []) {
           if (typeof r.media_id === 'number') {
-            map.set(r.media_id, {
+            ratingsMap.set(r.media_id, {
               value: typeof r.value === 'number' ? r.value : 0,
               review: typeof r.review === 'string' ? r.review : '',
             });
           }
         }
-        setRatings(map);
       }
 
-      setError(null);
+      // A full page of shelf cards is a long synchronous commit; as a
+      // transition React can interrupt it to service a tab press, so the tab
+      // bar stays responsive while this screen loads.
+      startTransition(() => {
+        setItems(shelfData.items ?? []);
+        setTotal(shelfData.total ?? 0);
+        if (ratingsMap) setRatings(ratingsMap);
+        setError(null);
+      });
     } catch {
       setError("Couldn't load your library");
     }

@@ -14,7 +14,13 @@ export default function AppTabs() {
       // instant swap) — 'shift' cross-fades the outgoing/incoming screens
       // with a slight lateral shift, closer to how iOS itself animates tab
       // switches than a hard cut.
-      screenOptions={{ headerShown: false, animation: 'shift' }}>
+      //
+      // freezeOnBlur: every tab stays mounted once visited, so without this a
+      // background screen still re-renders whenever its own state settles
+      // (late fetches, per-item progress enrichment) — competing for the JS
+      // thread with whichever tab you're actually looking at. Freezing blurred
+      // screens keeps that work off the thread until you return to them.
+      screenOptions={{ headerShown: false, animation: 'shift', freezeOnBlur: true }}>
       <Tabs.Screen name="index" options={{ title: 'Home' }} />
       <Tabs.Screen name="discover" options={{ title: 'Discover' }} />
       <Tabs.Screen name="library" options={{ title: 'Library' }} />

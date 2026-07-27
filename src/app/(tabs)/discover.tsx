@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -230,16 +230,24 @@ export default function DiscoverScreen() {
     ])
       .then(([heroItems, trend, news, releases, newBooks, newMovies, genreGroups, people, spots]) => {
         if (cancelled) return;
-        setHero(heroItems);
-        setTrending(trend);
-        setNewest(news);
-        setNewReleases(releases);
-        setNewestBooks(newBooks);
-        setNewestMovies(newMovies);
-        setGenres(genreGroups);
-        setCreators(people);
-        setSpotlights(spots);
-        setLoading(false);
+        // Committed as a transition, not a default-priority update: swapping
+        // the spinner for every rail at once is a big synchronous render, and
+        // while it runs the JS thread can't service touches — which is what
+        // made the tab bar go dead until this screen finished loading. As a
+        // transition React renders it at low priority and can interrupt it to
+        // handle a tab press, so switching away mid-load stays responsive.
+        startTransition(() => {
+          setHero(heroItems);
+          setTrending(trend);
+          setNewest(news);
+          setNewReleases(releases);
+          setNewestBooks(newBooks);
+          setNewestMovies(newMovies);
+          setGenres(genreGroups);
+          setCreators(people);
+          setSpotlights(spots);
+          setLoading(false);
+        });
       })
       .catch(() => !cancelled && setLoading(false));
     return () => {

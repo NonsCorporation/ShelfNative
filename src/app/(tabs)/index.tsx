@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { Link } from 'expo-router';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
-import { useCallback, useEffect, useState } from 'react';
+import { startTransition, useCallback, useEffect, useState } from 'react';
 import {
   FlatList,
   Modal,
@@ -155,28 +155,34 @@ export default function HomeScreen() {
         libraryFetch('/api/discover/trending?limit=5'),
       ]);
       if (!activityRes.ok) throw new Error(`request failed (${activityRes.status})`);
+
+      // Every response is parsed up front so the commit below can be a single
+      // synchronous transition — an `await` inside startTransition drops the
+      // updates that follow it back to default (blocking) priority.
       const activityData = await activityRes.json();
-      setItems(activityData.items ?? []);
-      setTotal(activityData.total ?? 0);
+      const shelfData = shelfRes.ok ? await shelfRes.json() : null;
+      const trendingData = trendingRes.ok ? await trendingRes.json() : null;
 
-      if (shelfRes.ok) {
-        const shelfData = await shelfRes.json();
-        const allItems: ShelfItem[] = shelfData.items ?? [];
-        setShelfItems(allItems);
-        const shelfMap = new Map<number, ShelfStatus>();
-        for (const entry of allItems) shelfMap.set(entry.media_id, entry.status);
-        setMyShelf(shelfMap);
-      }
-
+      const allItems: ShelfItem[] = shelfData?.items ?? [];
+      const shelfMap = new Map<number, ShelfStatus>();
+      for (const entry of allItems) shelfMap.set(entry.media_id, entry.status);
       const currentYear = new Date().getUTCFullYear();
-      setChallenge(challenges.find((c) => isYearlyReadingGoal(c, currentYear)) ?? null);
 
-      if (trendingRes.ok) {
-        const trendingData = await trendingRes.json();
-        setTrending((trendingData.items ?? []).slice(0, 5));
-      }
-
-      setError(null);
+      // Rendering a full feed of activity cards at once is a long synchronous
+      // commit, and while it runs the JS thread can't service touches — which
+      // is what left the tab bar dead until this screen finished loading. As a
+      // transition React can interrupt it to handle a tab press.
+      startTransition(() => {
+        setItems(activityData.items ?? []);
+        setTotal(activityData.total ?? 0);
+        if (shelfData) {
+          setShelfItems(allItems);
+          setMyShelf(shelfMap);
+        }
+        setChallenge(challenges.find((c) => isYearlyReadingGoal(c, currentYear)) ?? null);
+        if (trendingData) setTrending((trendingData.items ?? []).slice(0, 5));
+        setError(null);
+      });
     } catch {
       setError("Couldn't load activity");
     }

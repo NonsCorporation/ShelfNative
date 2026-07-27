@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { Link } from 'expo-router';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -141,16 +141,24 @@ export default function StatisticsScreen() {
         libraryFetch('/api/ratings'),
         libraryFetch(`/api/calendar?from=${from}&to=${to}`),
       ]);
-      if (shelfRes.ok) setShelf((await shelfRes.json()).items ?? []);
-      if (favRes.ok) {
-        const items: { media_id: number }[] = (await favRes.json()).items ?? [];
-        setFavoriteIds(new Set(items.map((i) => i.media_id)));
-      }
-      if (ratRes.ok) {
-        const items: RatingEntry[] = (await ratRes.json()).items ?? [];
-        setRatings(new Map(items.map((r) => [r.media_id, r])));
-      }
-      if (calRes.ok) setEvents((await calRes.json()).events ?? []);
+      // Parsed up front so the commit below is one synchronous transition —
+      // an `await` inside startTransition drops everything after it back to
+      // default (blocking) priority.
+      const shelfItems = shelfRes.ok ? ((await shelfRes.json()).items ?? []) : null;
+      const favItems: { media_id: number }[] | null = favRes.ok ? ((await favRes.json()).items ?? []) : null;
+      const ratItems: RatingEntry[] | null = ratRes.ok ? ((await ratRes.json()).items ?? []) : null;
+      const calEvents = calRes.ok ? ((await calRes.json()).events ?? []) : null;
+
+      // Setting `shelf` kicks off this screen's chart aggregations (the
+      // useMemos below), which is a long synchronous render. As a transition
+      // React can interrupt it to service a tab press, instead of leaving the
+      // tab bar unresponsive until the stats finish computing.
+      startTransition(() => {
+        if (shelfItems) setShelf(shelfItems);
+        if (favItems) setFavoriteIds(new Set(favItems.map((i) => i.media_id)));
+        if (ratItems) setRatings(new Map(ratItems.map((r) => [r.media_id, r])));
+        if (calEvents) setEvents(calEvents);
+      });
     })();
   }, []);
 
