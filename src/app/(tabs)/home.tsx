@@ -20,6 +20,8 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ActivityCard, type FriendInfo } from '@/components/activity-card';
 import { ChallengeActivityCard } from '@/components/challenge-activity-card';
 import { ExpandableSearch } from '@/components/expandable-search';
+import FinishSheet from '@/components/finish-sheet';
+import { ProgressSheet, type ProgressUpdate } from '@/components/progress-sheet';
 import { ShelfLogo } from '@/components/shelf-logo';
 import { ActivityCardSkeleton } from '@/components/skeleton';
 import { Tappable } from '@/components/tappable';
@@ -41,6 +43,8 @@ const RIBBON_ICON = { ios: 'rosette' as const, android: 'military_tech' as const
 const TIME_ICON = { ios: 'clock' as const, android: 'schedule' as const, web: 'schedule' as const };
 const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 'check' as const };
 const ARROW_RIGHT_ICON = { ios: 'arrow.right' as const, android: 'arrow_forward' as const, web: 'arrow_forward' as const };
+// Matches nons-library's ShelfStatusBar "update progress" button (IoTrendingUpOutline).
+const PROGRESS_ICON = { ios: 'chart.line.uptrend.xyaxis' as const, android: 'trending_up' as const, web: 'trending_up' as const };
 
 const PAGE_SIZE = 20;
 
@@ -100,6 +104,14 @@ export default function HomeScreen() {
   const [myShelf, setMyShelf] = useState<Map<number, ShelfStatus>>(new Map());
   const [shelfItems, setShelfItems] = useState<ShelfItem[]>([]);
   const [progressMap, setProgressMap] = useState<Map<number, number>>(new Map());
+  // The "In progress" row currently open in the update-progress sheet — port
+  // of nons-library's Feed.tsx progressItem/openProgress, so a page/episode
+  // can be logged right from the feed instead of needing the media page.
+  const [progressItem, setProgressItem] = useState<ShelfItem | null>(null);
+  // The item handed off from the progress sheet's "I'm finished" button —
+  // mirrors nons-library's Feed.tsx finishItem, reusing the same FinishSheet
+  // (rate/review/dates) the status sheet elsewhere uses for "Already read".
+  const [finishItem, setFinishItem] = useState<ShelfItem | null>(null);
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [goalModalOpen, setGoalModalOpen] = useState(false);
   const [goalInput, setGoalInput] = useState('');
@@ -244,6 +256,28 @@ export default function HomeScreen() {
     }
   }, [loadingMore, items, total, userIds]);
 
+  // Reflects a saved page/episode-toggle back onto the widget's percentage
+  // bar immediately, without waiting on the next full feed reload.
+  const handleProgressChange = useCallback(
+    (update: ProgressUpdate) => {
+      if (!progressItem) return;
+      const totalPages = progressItem.edition?.pages ?? progressItem.media.pages ?? 0;
+      const pct =
+        typeof update.page === 'number' && totalPages > 0
+          ? Math.min(100, Math.round((update.page / totalPages) * 100))
+          : typeof update.watchedCount === 'number' && update.totalEpisodes
+            ? Math.min(100, Math.round((update.watchedCount / update.totalEpisodes) * 100))
+            : null;
+      if (pct === null) return;
+      setProgressMap((prev) => {
+        const next = new Map(prev);
+        next.set(progressItem.media_id, pct);
+        return next;
+      });
+    },
+    [progressItem]
+  );
+
   // The official yearly challenge is goal-based (period !== ''), so tapping
   // it opens the goal sheet rather than joining outright — mirrors
   // nons-library's ChallengeDetail.tsx, where setChallengeGoal joins
@@ -335,7 +369,12 @@ export default function HomeScreen() {
                       ) : (
                         <>
                           {(showAllInProgress ? activeItems : activeItems.slice(0, 3)).map((it) => (
-                            <InProgressRow key={it.media_id} item={it} pct={progressMap.get(it.media_id) ?? 0} />
+                            <InProgressRow
+                              key={it.media_id}
+                              item={it}
+                              pct={progressMap.get(it.media_id) ?? 0}
+                              onEditProgress={() => setProgressItem(it)}
+                            />
                           ))}
                           {activeItems.length > 3 && (
                             <Pressable onPress={() => setShowAllInProgress((v) => !v)}>
@@ -559,6 +598,44 @@ export default function HomeScreen() {
           </ThemedView>
         </View>
       </Modal>
+
+      {/* Kept mounted (not conditional on progressItem) so toggling `visible`
+          plays the sheet's own closing animation instead of the Modal
+          vanishing mid-slide when progressItem is cleared. */}
+      <ProgressSheet
+        visible={!!progressItem}
+        onClose={() => setProgressItem(null)}
+        mediaId={progressItem?.media_id ?? 0}
+        mediaType={progressItem?.media.type ?? 'book'}
+        title={progressItem?.edition?.title || progressItem?.media.title}
+        totalPages={progressItem?.edition?.pages ?? progressItem?.media.pages}
+        onProgressChange={handleProgressChange}
+        onFinish={() => {
+          setFinishItem(progressItem);
+          setProgressItem(null);
+        }}
+      />
+
+      <FinishSheet
+        visible={!!finishItem}
+        media={
+          finishItem
+            ? {
+                id: finishItem.media_id,
+                type: finishItem.media.type,
+                title: finishItem.edition?.title || finishItem.media.title,
+                author: finishItem.media.author,
+                director: finishItem.media.director,
+                coverUrl: finishItem.edition?.cover_url || finishItem.media.cover_url,
+              }
+            : null
+        }
+        onClose={() => setFinishItem(null)}
+        onFinished={() => {
+          setFinishItem(null);
+          load();
+        }}
+      />
     </ThemedView>
   );
 }
@@ -575,7 +652,17 @@ interface CatalogItem {
   cover_url?: string;
 }
 
-function InProgressRow({ item, pct }: { item: ShelfItem; pct: number }) {
+function InProgressRow({
+  item,
+  pct,
+  onEditProgress,
+}: {
+  item: ShelfItem;
+  pct: number;
+  /** Opens the update-progress sheet for this item — port of nons-library's
+   *  Feed.tsx InProgressCard, whose ShelfStatusBar carries the same button. */
+  onEditProgress: () => void;
+}) {
   const theme = useTheme();
   const coverUrl = item.edition?.cover_url || item.media.cover_url;
   const title = item.edition?.title || item.media.title;
@@ -603,6 +690,17 @@ function InProgressRow({ item, pct }: { item: ShelfItem; pct: number }) {
             </View>
           )}
         </View>
+
+        {/* Nested Pressable inside the outer Link/Tappable "open media page"
+            target — RN's touch responder routes the tap to this inner one,
+            same trick media/[id].tsx's own progress button uses, no
+            stopPropagation needed. Books/series only; movies have nothing to
+            log progress against. */}
+        {item.media.type !== 'movie' && (
+          <Pressable onPress={onEditProgress} hitSlop={8} style={styles.inProgressEditButton}>
+            <SymbolView name={PROGRESS_ICON} tintColor={theme.textSecondary} size={17} />
+          </Pressable>
+        )}
       </Tappable>
     </Link>
   );
@@ -822,6 +920,9 @@ const styles = StyleSheet.create({
   },
   inProgressCreator: {
     flexShrink: 1,
+  },
+  inProgressEditButton: {
+    padding: Spacing.one,
   },
   pctText: {
     fontSize: 12,

@@ -3,12 +3,12 @@ import { Image } from 'expo-image';
 import { Link } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import CommentSheet from '@/components/comment-sheet';
 import FinishSheet from '@/components/finish-sheet';
 import { ReactionBanner } from '@/components/reaction-banner';
+import { ShelfItemLike, ShelfStatusSheet } from '@/components/shelf-status-sheet';
 import { StarRow } from '@/components/star-row';
 import { Tappable } from '@/components/tappable';
 import { ThemedText } from '@/components/themed-text';
@@ -23,11 +23,8 @@ import { NONS_PRIMARY, shelfOptionLabel, ShelfStatus, STATUS_COLOR, TYPE_SYMBOL 
 
 const CHEVRON_DOWN_ICON = { ios: 'chevron.down' as const, android: 'expand_more' as const, web: 'expand_more' as const };
 const ADD_ICON = { ios: 'plus' as const, android: 'add' as const, web: 'add' as const };
-const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 'check' as const };
-const CLOSE_ICON = { ios: 'xmark' as const, android: 'close' as const, web: 'close' as const };
 
 const TYPE_LABEL: Record<'book' | 'movie' | 'series', string> = { book: 'Book', movie: 'Film', series: 'Series' };
-const STATUS_ORDER: ShelfStatus[] = ['wishlist', 'active', 'done', 'dnf'];
 
 export interface FriendInfo {
   username: string;
@@ -37,12 +34,12 @@ export interface FriendInfo {
 
 // Ported from nons-library's ActivityCard.tsx — same header sentence, stars,
 // progress badge, review text, cover+details body (incl. a "your shelf"
-// quick-glance button + inline status popover, mirroring media/[id].tsx's
-// status sheet minus collections), a like/comment footer backed by the
-// same /api/feed/posts/:id/like and /api/feed/comments endpoints as web
-// (see lib/likes.ts, lib/comments.ts, comment-sheet.tsx), and an optional
-// reaction banner ("<Name> liked this") when someone the viewer knows
-// reacted to this post (see reaction-banner.tsx).
+// quick-glance button opening the same full status+collections+lists sheet
+// as media/[id].tsx/discover/search, via ShelfStatusSheet), a like/comment
+// footer backed by the same /api/feed/posts/:id/like and /api/feed/comments
+// endpoints as web (see lib/likes.ts, lib/comments.ts, comment-sheet.tsx),
+// and an optional reaction banner ("<Name> liked this") when someone the
+// viewer knows reacted to this post (see reaction-banner.tsx).
 export function ActivityCard({
   event,
   friend,
@@ -67,7 +64,6 @@ export function ActivityCard({
   reactionPayload?: ReactionPayload;
 }) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const [liked, setLiked] = useState(false);
   const [likeCount, setLikeCount] = useState(0);
   const [likeBusy, setLikeBusy] = useState(false);
@@ -121,15 +117,14 @@ export function ActivityCard({
   const displayStatus = status ?? myStatus;
 
   // Mirrors media/[id].tsx's changeStatus — PUT the new status, optimistic
-  // local update, "done" defers to FinishSheet instead of applying directly.
+  // local update.
   const changeStatus = useCallback(
-    async (next: ShelfStatus) => {
-      if (!media) return;
+    async (item: ShelfItemLike, next: ShelfStatus) => {
       setStatus(next);
       setStatusSheetOpen(false);
-      onStatusChange?.(media.id, next);
+      onStatusChange?.(item.id, next);
       try {
-        await libraryFetch(`/api/shelf/${media.id}`, {
+        await libraryFetch(`/api/shelf/${item.id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ status: next }),
@@ -138,7 +133,21 @@ export function ActivityCard({
         // best-effort — a refresh of this list will show the true state
       }
     },
-    [media, onStatusChange]
+    [onStatusChange]
+  );
+
+  // "Done" doesn't apply immediately — it opens the rating sheet first,
+  // same as media/[id].tsx — everything else goes straight through.
+  const handleChangeStatus = useCallback(
+    (item: ShelfItemLike, next: ShelfStatus) => {
+      if (next === 'done') {
+        setStatusSheetOpen(false);
+        setFinishSheetOpen(true);
+        return;
+      }
+      changeStatus(item, next);
+    },
+    [changeStatus]
   );
 
   return (
@@ -216,9 +225,9 @@ export function ActivityCard({
               {media.year ? ` · ${media.year}` : ''}
             </ThemedText>
 
-            {/* "Your shelf" quick-glance — opens an inline status popover,
-                same as nons-library's ShelfStatusBar, instead of navigating
-                away to the media page. */}
+            {/* "Your shelf" quick-glance — opens the same full
+                status+collections+lists sheet as media/[id].tsx, instead of
+                navigating away to the media page. */}
             <Tappable
               scaleTo={0.92}
               onPress={() => setStatusSheetOpen(true)}
@@ -276,47 +285,14 @@ export function ActivityCard({
       onCountChange={setCommentCount}
     />
 
-    {/* Status popover — same options as media/[id].tsx's status sheet
-        (minus collections, out of scope for a feed quick-glance). */}
-    {media && (
-      <Modal visible={statusSheetOpen} transparent animationType="slide" onRequestClose={() => setStatusSheetOpen(false)}>
-        <Pressable style={styles.modalBackdrop} onPress={() => setStatusSheetOpen(false)} />
-        <View style={styles.sheetWrap} pointerEvents="box-none">
-          <ThemedView type="backgroundElement" style={[styles.sheet, { paddingBottom: insets.bottom + Spacing.four }]}>
-            <View style={styles.sheetHeader}>
-              <ThemedText type="smallBold">Status</ThemedText>
-              <Pressable onPress={() => setStatusSheetOpen(false)} hitSlop={8}>
-                <SymbolView name={CLOSE_ICON} tintColor={theme.textSecondary} size={18} />
-              </Pressable>
-            </View>
-            <View style={styles.statusOptionsRow}>
-              {STATUS_ORDER.map((s) => {
-                const color = STATUS_COLOR[s];
-                const isCurrent = displayStatus === s;
-                return (
-                  <Pressable
-                    key={s}
-                    onPress={() => {
-                      // "Done" doesn't apply immediately — it opens the
-                      // rating sheet first, same as media/[id].tsx.
-                      if (s === 'done') {
-                        setStatusSheetOpen(false);
-                        setFinishSheetOpen(true);
-                        return;
-                      }
-                      changeStatus(s);
-                    }}
-                    style={[styles.statusOption, { borderColor: color, backgroundColor: isCurrent ? `${color}26` : 'transparent' }]}>
-                    {isCurrent && <SymbolView name={CHECK_ICON} tintColor={color} size={12} />}
-                    <Text style={[styles.statusOptionText, { color }]}>{shelfOptionLabel(s, media.type === 'book')}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </ThemedView>
-        </View>
-      </Modal>
-    )}
+    {/* Status popover — full status+collections+lists sheet, same as
+        media/[id].tsx/discover/search, instead of a status-only picker. */}
+    <ShelfStatusSheet
+      item={statusSheetOpen ? (media ?? null) : null}
+      status={displayStatus ?? null}
+      onClose={() => setStatusSheetOpen(false)}
+      onChangeStatus={handleChangeStatus}
+    />
 
     <FinishSheet
       visible={finishSheetOpen}
@@ -454,46 +430,5 @@ const styles = StyleSheet.create({
   },
   likedIconShift: {
     transform: [{ translateY: -2 }],
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-  },
-  sheetWrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-  },
-  sheet: {
-    borderTopLeftRadius: Spacing.four,
-    borderTopRightRadius: Spacing.four,
-    paddingTop: Spacing.three,
-    paddingHorizontal: Spacing.four,
-    paddingBottom: Spacing.four,
-  },
-  sheetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: Spacing.three,
-  },
-  statusOptionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.two,
-  },
-  statusOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.one,
-    borderRadius: Spacing.four,
-    borderWidth: 1,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.one + 2,
-  },
-  statusOptionText: {
-    fontSize: 12,
-    fontWeight: '600',
   },
 });
