@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { CommentSkeleton } from '@/components/skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
@@ -211,9 +212,11 @@ export default function CommentSheet({ postId, visible, onClose, onCountChange }
           sheet reading as one continuous panel down to the bottom. */}
       <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {loading ? (
-          <ThemedText type="small" themeColor="textSecondary">
-            Loading…
-          </ThemedText>
+          <View>
+            {Array.from({ length: 3 }).map((_, i) => (
+              <CommentSkeleton key={i} />
+            ))}
+          </View>
         ) : topLevel.length === 0 ? (
           <ThemedText type="small" themeColor="textSecondary">
             No comments yet — be the first.

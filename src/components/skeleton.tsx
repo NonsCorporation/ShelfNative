@@ -87,6 +87,24 @@ export function MediaGridSkeleton({ count = 6, cardWidth }: { count?: number; ca
   );
 }
 
+// One discover rail: a section heading over a horizontal run of covers.
+// Doesn't scroll — it's a placeholder, so it just clips at the screen edge.
+export function MediaRailSkeleton({ count = 4, cardWidth = 120 }: { count?: number; cardWidth?: number }) {
+  return (
+    <View style={railStyles.rail}>
+      <SkeletonBlock style={railStyles.heading} />
+      <View style={railStyles.row}>
+        {Array.from({ length: count }).map((_, i) => (
+          <View key={i} style={[railStyles.cell, { width: cardWidth }]}>
+            <SkeletonBlock style={railStyles.cover} />
+            <SkeletonBlock style={railStyles.title} />
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 // Mirrors the list-view row (thumbnail + stacked text lines) used by the
 // library's list mode, search results and a list's items.
 export function MediaRowSkeleton() {
@@ -260,6 +278,35 @@ const gridStyles = StyleSheet.create({
   byline: {
     height: 10,
     width: '55%',
+  },
+});
+
+const railStyles = StyleSheet.create({
+  rail: {
+    gap: Spacing.two,
+    marginBottom: Spacing.four,
+    overflow: 'hidden',
+  },
+  heading: {
+    height: 14,
+    width: '40%',
+    marginBottom: Spacing.one,
+  },
+  row: {
+    flexDirection: 'row',
+    gap: Spacing.three,
+  },
+  cell: {
+    gap: Spacing.two,
+  },
+  cover: {
+    width: '100%',
+    aspectRatio: 2 / 3,
+    borderRadius: Spacing.two,
+  },
+  title: {
+    height: 11,
+    width: '80%',
   },
 });
 

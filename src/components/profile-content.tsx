@@ -1,14 +1,14 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import * as Linking from 'expo-linking';
 import { Link } from 'expo-router';
-import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Svg, { Defs, LinearGradient, Line, Polygon, Polyline, Stop } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Polygon, Stop } from 'react-native-svg';
 
 import { ActivityCard } from '@/components/activity-card';
 import { ChallengeActivityCard } from '@/components/challenge-activity-card';
-import { ActivityCardSkeleton, ProfileHeaderSkeleton } from '@/components/skeleton';
+import { ActivityCardSkeleton, ProfileHeaderSkeleton, SkeletonBlock } from '@/components/skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
@@ -16,7 +16,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { useTheme } from '@/hooks/use-theme';
 import type { ActivityEvent } from '@/lib/activity';
 import { libraryFetch, NONS_APP_URL } from '@/lib/api';
-import { MediaType, NONS_PRIMARY, statusLabel, STATUS_COLOR, TYPE_SYMBOL } from '@/lib/media';
+import { MediaType, NONS_PRIMARY, statusLabel, STATUS_COLOR } from '@/lib/media';
 import {
   Challenge,
   challengeService,
@@ -26,32 +26,23 @@ import {
 } from '@/services/challengeService';
 import { fetchPublicProfile } from '@/services/userService';
 
-const OPEN_ICON = { ios: 'arrow.up.right' as const, android: 'open_in_new' as const, web: 'open_in_new' as const };
-const LIBRARY_ICON = { ios: 'books.vertical' as const, android: 'menu_book' as const, web: 'menu_book' as const };
-const TROPHY_ICON = { ios: 'trophy' as const, android: 'emoji_events' as const, web: 'emoji_events' as const };
-const RIBBON_ICON = { ios: 'rosette' as const, android: 'military_tech' as const, web: 'military_tech' as const };
-const STAR_ICON = { ios: 'star.fill' as const, android: 'star_rate' as const, web: 'star_rate' as const };
-const CHEVRON_ICON = { ios: 'chevron.right' as const, android: 'chevron_right' as const, web: 'chevron_right' as const };
+// Ionicons rather than SF Symbols/Material Symbols: nons-library's own UI is
+// react-icons/io5, which is this same set, so the profile reads as the same
+// product on every platform instead of picking up each OS's house style.
+const OPEN_ICON = 'open-outline' as const;
+const LIBRARY_ICON = 'library-outline' as const;
+const TROPHY_ICON = 'trophy-outline' as const;
+const RIBBON_ICON = 'ribbon-outline' as const;
+const STAR_ICON = 'star' as const;
 
-const STATS_CHART_SIZE = 52;
-const STATS_CHART_PAD = 6;
-const STATS_CHART_INNER = STATS_CHART_SIZE - STATS_CHART_PAD * 2;
-
-// Relative (0-1) heights with a couple of peaks and dips — reads as "activity
-// over time" rather than a single monotonic curve.
-const STATS_CURVE_HEIGHTS = [0.25, 0.45, 0.3, 0.7, 0.9, 0.55, 0.4, 0.65, 0.35, 0.8, 0.5];
-
-const statsCurveXY = STATS_CURVE_HEIGHTS.map((h, i) => {
-  const t = i / (STATS_CURVE_HEIGHTS.length - 1);
-  return {
-    x: STATS_CHART_PAD + t * STATS_CHART_INNER,
-    y: STATS_CHART_PAD + (1 - h) * STATS_CHART_INNER,
-  };
-});
-const STATS_CURVE_POINTS = statsCurveXY.map(({ x, y }) => `${x},${y}`).join(' ');
-
-// Barely-visible grid squares behind the curve.
-const STATS_GRID_LINES = [0.33, 0.67];
+// The media-type glyphs this page shows in its type breakdown — TYPE_SYMBOL
+// in lib/media.ts is still expo-symbols, so map to the Ionicons equivalents
+// here until that migration reaches it.
+const TYPE_ICON: Record<MediaType, 'book-outline' | 'film-outline' | 'tv-outline'> = {
+  book: 'book-outline',
+  movie: 'film-outline',
+  series: 'tv-outline',
+};
 
 const SHELF_PREVIEW_SIZE = 10;
 const FEED_PAGE_SIZE = 10;
@@ -116,6 +107,7 @@ export function ProfileContent({ usernameOverride }: { usernameOverride?: string
   const [ratedAvg, setRatedAvg] = useState(0);
 
   const [challenges, setChallenges] = useState<Challenge[]>([]);
+  const [challengesLoading, setChallengesLoading] = useState(true);
 
   const [posts, setPosts] = useState<ActivityEvent[]>([]);
   const [postsTotal, setPostsTotal] = useState(0);
@@ -221,9 +213,14 @@ export function ProfileContent({ usernameOverride }: { usernameOverride?: string
   useEffect(() => {
     if (!profile) return;
     let cancelled = false;
-    challengeService.listUserChallenges(profile.id).then((cs) => {
-      if (!cancelled) setChallenges(cs);
-    });
+    challengeService
+      .listUserChallenges(profile.id)
+      .then((cs) => {
+        if (!cancelled) setChallenges(cs);
+      })
+      .finally(() => {
+        if (!cancelled) setChallengesLoading(false);
+      });
     return () => {
       cancelled = true;
     };
@@ -313,7 +310,7 @@ export function ProfileContent({ usernameOverride }: { usernameOverride?: string
               onPress={() => Linking.openURL(`${NONS_APP_URL}/u/${encodeURIComponent(profile.handle)}`)}
               style={styles.nonsLink}
               hitSlop={6}>
-              <SymbolView name={OPEN_ICON} tintColor={NONS_PRIMARY} size={13} />
+              <Ionicons name={OPEN_ICON} color={NONS_PRIMARY} size={13} />
               <Text style={[styles.nonsLinkText, { color: NONS_PRIMARY }]}>View nons profile</Text>
             </Pressable>
           </View>
@@ -325,7 +322,7 @@ export function ProfileContent({ usernameOverride }: { usernameOverride?: string
             .map((tp) => (
               <View key={tp} style={styles.statItem}>
                 <View style={styles.statValueRow}>
-                  <SymbolView name={TYPE_SYMBOL[tp]} tintColor={theme.textSecondary} size={14} />
+                  <Ionicons name={TYPE_ICON[tp]} color={theme.textSecondary} size={14} />
                   <ThemedText type="smallBold">{typeCounts[tp]}</ThemedText>
                 </View>
                 <ThemedText type="small" themeColor="textSecondary" style={styles.statLabel}>
@@ -336,7 +333,7 @@ export function ProfileContent({ usernameOverride }: { usernameOverride?: string
           {ratedAvg > 0 && (
             <View style={styles.statItem}>
               <View style={styles.statValueRow}>
-                <SymbolView name={STAR_ICON} tintColor={NONS_PRIMARY} size={14} />
+                <Ionicons name={STAR_ICON} color={NONS_PRIMARY} size={14} />
                 <ThemedText type="smallBold">{ratedAvg.toFixed(1)}</ThemedText>
               </View>
               <ThemedText type="small" themeColor="textSecondary" style={styles.statLabel}>
@@ -347,101 +344,24 @@ export function ProfileContent({ usernameOverride }: { usernameOverride?: string
         </View>
       </ThemedView>
 
-      {/* Stats teaser — /statistics always reads the signed-in user's own
-          data (ported from nons-library, which has no per-user stats
-          endpoint), so only link it from your own profile. */}
-      {isSelf ? (
-        <Link href="/statistics" asChild>
-          <Pressable style={StyleSheet.flatten([styles.statsTeaser, { backgroundColor: theme.backgroundSelected }])}>
-            <View style={[styles.statsChartWrap, { backgroundColor: theme.background }]}>
-              <Svg width={STATS_CHART_SIZE} height={STATS_CHART_SIZE} viewBox={`0 0 ${STATS_CHART_SIZE} ${STATS_CHART_SIZE}`}>
-                {/* barely-visible grid squares */}
-                {STATS_GRID_LINES.map((t) => (
-                  <Line
-                    key={`v-${t}`}
-                    x1={STATS_CHART_PAD + t * STATS_CHART_INNER}
-                    y1={STATS_CHART_PAD}
-                    x2={STATS_CHART_PAD + t * STATS_CHART_INNER}
-                    y2={STATS_CHART_SIZE - STATS_CHART_PAD}
-                    stroke="#ffffff"
-                    strokeWidth={0.5}
-                    opacity={0.12}
-                  />
-                ))}
-                {STATS_GRID_LINES.map((t) => (
-                  <Line
-                    key={`h-${t}`}
-                    x1={STATS_CHART_PAD}
-                    y1={STATS_CHART_PAD + t * STATS_CHART_INNER}
-                    x2={STATS_CHART_SIZE - STATS_CHART_PAD}
-                    y2={STATS_CHART_PAD + t * STATS_CHART_INNER}
-                    stroke="#ffffff"
-                    strokeWidth={0.5}
-                    opacity={0.12}
-                  />
-                ))}
-
-                {/* faint axis */}
-                <Line
-                  x1={STATS_CHART_PAD}
-                  y1={STATS_CHART_PAD}
-                  x2={STATS_CHART_PAD}
-                  y2={STATS_CHART_SIZE - STATS_CHART_PAD}
-                  stroke="#ffffff"
-                  strokeWidth={0.5}
-                  opacity={0.3}
-                  strokeLinecap="round"
-                />
-                <Line
-                  x1={STATS_CHART_PAD}
-                  y1={STATS_CHART_SIZE - STATS_CHART_PAD}
-                  x2={STATS_CHART_SIZE - STATS_CHART_PAD}
-                  y2={STATS_CHART_SIZE - STATS_CHART_PAD}
-                  stroke="#ffffff"
-                  strokeWidth={0.5}
-                  opacity={0.3}
-                  strokeLinecap="round"
-                />
-
-                {/* tick marks at each data point */}
-                {statsCurveXY.map(({ x }, i) => (
-                  <Line
-                    key={i}
-                    x1={x}
-                    y1={STATS_CHART_SIZE - STATS_CHART_PAD}
-                    x2={x}
-                    y2={STATS_CHART_SIZE - STATS_CHART_PAD + 3}
-                    stroke="#ffffff"
-                    strokeWidth={0.75}
-                    opacity={0.35}
-                  />
-                ))}
-
-                <Polyline
-                  points={STATS_CURVE_POINTS}
-                  fill="none"
-                  stroke={NONS_PRIMARY}
-                  strokeWidth={2.25}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </Svg>
-            </View>
-            <ThemedText type="smallBold" style={styles.statsTeaserText}>
-              View your library statistics
-            </ThemedText>
-            <SymbolView name={CHEVRON_ICON} tintColor={theme.textSecondary} size={14} />
-          </Pressable>
-        </Link>
-      ) : null}
-
       {/* Library preview */}
       <View style={styles.section}>
         <View style={styles.sectionHeaderRow}>
-          <SymbolView name={LIBRARY_ICON} tintColor={theme.textSecondary} size={16} />
+          <Ionicons name={LIBRARY_ICON} color={theme.textSecondary} size={16} />
           <ThemedText type="smallBold">Library</ThemedText>
         </View>
-        {!shelfLoading && shown.length === 0 ? (
+        {shelfLoading ? (
+          // Ghost covers in the rail's own footprint — without this the row
+          // renders empty and the section collapses until the shelf lands.
+          <View style={styles.previewSkeletonRow}>
+            {Array.from({ length: 4 }).map((_, i) => (
+              <View key={i} style={styles.previewItem}>
+                <SkeletonBlock style={styles.previewCoverWrap} />
+                <SkeletonBlock style={styles.previewSkeletonLine} />
+              </View>
+            ))}
+          </View>
+        ) : shown.length === 0 ? (
           <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
             Nothing on the shelf yet.
           </ThemedText>
@@ -457,7 +377,7 @@ export function ProfileContent({ usernameOverride }: { usernameOverride?: string
                       <Image source={coverUrl ? { uri: coverUrl } : undefined} style={styles.previewCover} contentFit="cover" />
                       {rating ? (
                         <View style={styles.previewRatingBadge}>
-                          <SymbolView name={STAR_ICON} tintColor={NONS_PRIMARY} size={9} />
+                          <Ionicons name={STAR_ICON} color={NONS_PRIMARY} size={9} />
                           <Text style={styles.previewRatingText}>{(rating / 2).toFixed(1)}</Text>
                         </View>
                       ) : null}
@@ -480,17 +400,29 @@ export function ProfileContent({ usernameOverride }: { usernameOverride?: string
 
         <Link href={{ pathname: '/u/[id]/library', params: { id: profile.handle } }} asChild>
           <Pressable style={{ ...styles.fullLibraryButton, borderColor: theme.backgroundSelected }}>
-            <SymbolView name={LIBRARY_ICON} tintColor={theme.text} size={14} />
+            <Ionicons name={LIBRARY_ICON} color={theme.text} size={14} />
             <Text style={{ ...styles.fullLibraryButtonText, color: theme.text }}>Open full library</Text>
           </Pressable>
         </Link>
       </View>
 
       {/* Challenges */}
-      {ordered.length > 0 && (
+      {challengesLoading ? (
         <View style={styles.section}>
           <View style={styles.sectionHeaderRow}>
-            <SymbolView name={TROPHY_ICON} tintColor={theme.textSecondary} size={16} />
+            <Ionicons name={TROPHY_ICON} color={theme.textSecondary} size={16} />
+            <ThemedText type="smallBold">Challenges</ThemedText>
+          </View>
+          <View style={styles.previewSkeletonRow}>
+            {Array.from({ length: 3 }).map((_, i) => (
+              <SkeletonBlock key={i} style={styles.challengeSkeletonBadge} />
+            ))}
+          </View>
+        </View>
+      ) : ordered.length > 0 ? (
+        <View style={styles.section}>
+          <View style={styles.sectionHeaderRow}>
+            <Ionicons name={TROPHY_ICON} color={theme.textSecondary} size={16} />
             <ThemedText type="smallBold">Challenges</ThemedText>
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.previewRow}>
@@ -503,7 +435,7 @@ export function ProfileContent({ usernameOverride }: { usernameOverride?: string
             ))}
           </ScrollView>
         </View>
-      )}
+      ) : null}
 
       {/* Feed */}
       <View style={styles.section}>
@@ -612,7 +544,7 @@ function ChallengeBadge({ challenge, year }: { challenge: Challenge; year: numbe
         />
       </Svg>
       <View style={styles.challengeBadgeOverlay} pointerEvents="none">
-        {(challenge.official || isYearly) && <SymbolView name={RIBBON_ICON} tintColor="rgba(255,255,255,0.9)" size={14} />}
+        {(challenge.official || isYearly) && <Ionicons name={RIBBON_ICON} color="rgba(255,255,255,0.9)" size={14} />}
         <Text numberOfLines={3} style={styles.challengeBadgeTitle}>
           {title}
         </Text>
@@ -715,23 +647,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     letterSpacing: 0.4,
   },
-  statsTeaser: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.three,
-    borderRadius: Spacing.three,
-    padding: Spacing.three,
-  },
-  statsChartWrap: {
-    width: STATS_CHART_SIZE,
-    height: STATS_CHART_SIZE,
-    borderRadius: Spacing.two,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  statsTeaserText: {
-    flex: 1,
-  },
   section: {
     gap: Spacing.two,
   },
@@ -746,6 +661,25 @@ const styles = StyleSheet.create({
   previewRow: {
     gap: Spacing.three,
     paddingVertical: Spacing.one,
+  },
+  // previewRow above is a horizontal ScrollView's contentContainerStyle, so it
+  // gets its row direction from the ScrollView. The skeletons are plain Views
+  // and have to declare it themselves; overflow hides the run at the edge
+  // instead of widening the page.
+  previewSkeletonRow: {
+    flexDirection: 'row',
+    gap: Spacing.three,
+    paddingVertical: Spacing.one,
+    overflow: 'hidden',
+  },
+  previewSkeletonLine: {
+    height: 10,
+    width: '80%',
+  },
+  challengeSkeletonBadge: {
+    width: 128,
+    height: 92,
+    borderRadius: Spacing.two,
   },
   previewItem: {
     width: 96,

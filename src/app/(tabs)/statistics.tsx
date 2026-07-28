@@ -6,7 +6,9 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import Svg, { Circle } from 'react-native-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { CoverFallback, MIN_COVER_DIM } from '@/components/cover-fallback';
 import { RecapStories } from '@/components/recap-stories';
+import { SkeletonBlock } from '@/components/skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
@@ -471,8 +473,12 @@ export default function StatisticsScreen() {
         </View>
 
         {loading ? (
-          <View style={styles.centered}>
-            <ThemedText themeColor="textSecondary">Loading…</ThemedText>
+          // Ghost section cards in the page's own rhythm, so the stats drop
+          // into place instead of replacing a centred text line.
+          <View style={[styles.scrollContent, { paddingBottom: BottomTabInset + Spacing.three }]}>
+            {[180, 240, 200].map((height, i) => (
+              <SkeletonBlock key={i} style={{ height, borderRadius: Spacing.three }} />
+            ))}
           </View>
         ) : (
           <ScrollView contentContainerStyle={[styles.scrollContent, { paddingBottom: BottomTabInset + Spacing.three }]}>
@@ -946,38 +952,31 @@ const monthStepperStyles = StyleSheet.create({
   },
 });
 
-// Deterministic hue from a string, so an item with no cover always gets the
-// same generated placeholder color. Port of nons-library Statistics.tsx hashHue.
-function hashHue(seed: string): number {
-  let h = 0;
-  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
-  return h % 360;
-}
-
-// A finished item's cover for the grid: falls back to a generated color field
-// (from title+author) with the title when there's no image or it fails to
-// load, so the shelf never shows an empty box. Port of web's FinishedCover.
+// A finished item's cover for the grid: falls back to CoverFallback's
+// generated colour field (from title+author) when there's no image or it
+// fails to load, so the shelf never shows an empty box. Port of web's
+// FinishedCover.
 function FinishedCover({ item }: { item: RecapMediaItem }) {
   // Keyed by media id in the grid, so this instance only ever renders one item
   // — no reset effect needed when the cover url changes (web needs one because
   // its list can reuse the node; here it can't).
   const [broken, setBroken] = useState(!item.coverUrl);
   if (broken) {
-    return (
-      <View
-        style={[
-          StyleSheet.absoluteFill,
-          styles.finishedFallback,
-          { backgroundColor: `hsl(${hashHue(`${item.title || ''}${item.author || ''}`)}, 22%, 16%)` },
-        ]}>
-        <Text numberOfLines={4} style={styles.finishedFallbackTitle}>
-          {item.title}
-        </Text>
-      </View>
-    );
+    return <CoverFallback title={item.title} author={item.author} style={StyleSheet.absoluteFill} />;
   }
   return (
-    <Image source={{ uri: item.coverUrl }} style={StyleSheet.absoluteFill} contentFit="cover" onError={() => setBroken(true)} />
+    <Image
+      source={{ uri: item.coverUrl }}
+      style={StyleSheet.absoluteFill}
+      contentFit="cover"
+      onError={() => setBroken(true)}
+      // Hosts like OpenLibrary answer 200 with a 1x1 placeholder instead of a
+      // 404, so a successful load that decoded tiny still means "no cover".
+      onLoad={(e) => {
+        const { width, height } = e.source;
+        if (width < MIN_COVER_DIM || height < MIN_COVER_DIM) setBroken(true);
+      }}
+    />
   );
 }
 
@@ -1632,17 +1631,6 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 9,
     fontWeight: '700',
-  },
-  finishedFallback: {
-    padding: 4,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  finishedFallbackTitle: {
-    color: '#ffffff',
-    fontSize: 9,
-    fontWeight: '800',
-    textAlign: 'center',
   },
   finishedCardTitle: {
     fontSize: 11,

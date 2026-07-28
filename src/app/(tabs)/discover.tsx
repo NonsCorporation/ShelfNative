@@ -2,18 +2,11 @@ import { Image } from 'expo-image';
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { startTransition, useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-  useWindowDimensions,
-} from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ShelfStatusSheet } from '@/components/shelf-status-sheet';
+import { MediaRailSkeleton, SkeletonBlock } from '@/components/skeleton';
 import { Tappable } from '@/components/tappable';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -449,8 +442,10 @@ export default function DiscoverScreen() {
             </View>
 
             {challengesLoading ? (
-              <View style={styles.centered}>
-                <ActivityIndicator color={theme.textSecondary} />
+              <View style={styles.challengesSkeleton}>
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <SkeletonBlock key={i} style={styles.challengeSkeletonCard} />
+                ))}
               </View>
             ) : challenges.length === 0 ? (
               <View style={styles.centered}>
@@ -487,8 +482,12 @@ export default function DiscoverScreen() {
             )}
 
             {loading ? (
-              <View style={styles.centered}>
-                <ActivityIndicator color={theme.textSecondary} />
+              // Ghost rails rather than a centred spinner — the page keeps its
+              // shape, so the real rails drop in instead of pushing it open.
+              <View>
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <MediaRailSkeleton key={i} />
+                ))}
               </View>
             ) : (
               <>
@@ -1221,6 +1220,8 @@ const styles = StyleSheet.create({
   scroll: { flex: 1, width: '100%', maxWidth: MaxContentWidth, alignSelf: 'center' },
   scrollContent: { paddingTop: Spacing.three },
   centered: { alignItems: 'center', justifyContent: 'center', gap: Spacing.two, paddingVertical: Spacing.six },
+  challengesSkeleton: { gap: Spacing.three },
+  challengeSkeletonCard: { height: 84, borderRadius: Spacing.two },
   centerText: { textAlign: 'center' },
   signInBanner: {
     marginHorizontal: Spacing.three,

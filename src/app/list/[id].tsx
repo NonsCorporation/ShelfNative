@@ -15,6 +15,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { MediaRowSkeleton } from '@/components/skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -252,9 +253,19 @@ export default function ListDetailScreen() {
         </Pressable>
 
         {!list ? (
-          <View style={styles.centered}>
-            <ThemedText themeColor="textSecondary">{error ?? 'Loading…'}</ThemedText>
-          </View>
+          error ? (
+            <View style={styles.centered}>
+              <ThemedText themeColor="textSecondary">{error}</ThemedText>
+            </View>
+          ) : (
+            // Ghost rows in the list's own row shape, rather than a bare
+            // "Loading…" line that the real content then displaces.
+            <View style={styles.listContent}>
+              {Array.from({ length: 6 }).map((_, i) => (
+                <MediaRowSkeleton key={i} />
+              ))}
+            </View>
+          )
         ) : (
           <FlatList
             style={styles.list}

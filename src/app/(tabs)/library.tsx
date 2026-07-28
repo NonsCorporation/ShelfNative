@@ -18,6 +18,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { MediaGridSkeleton, MediaRowSkeleton } from '@/components/skeleton';
 import { Tappable } from '@/components/tappable';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -1443,10 +1444,16 @@ export default function LibraryScreen() {
                 <ThemedText themeColor="textSecondary" style={styles.centerText}>
                   {error}
                 </ThemedText>
+              ) : // Ghost cards in the shape of whichever view is active, so the
+              // shelf holds its layout instead of collapsing to a text line.
+              view === 'grid' ? (
+                <MediaGridSkeleton count={columns * 3} cardWidth={cardWidth} />
               ) : (
-                <ThemedText themeColor="textSecondary" style={styles.centerText}>
-                  Loading…
-                </ThemedText>
+                <View>
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <MediaRowSkeleton key={i} />
+                  ))}
+                </View>
               )
             ) : items.length === 0 ? (
               <ThemedText themeColor="textSecondary" style={styles.centerText}>

@@ -1,11 +1,12 @@
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ChallengeAvatarStack, type ChallengeViewer } from '@/components/challenge-avatar-stack';
 import { CreateChallengeModal } from '@/components/create-challenge-modal';
+import { MediaGridSkeleton, SkeletonBlock } from '@/components/skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
@@ -137,9 +138,12 @@ export default function ChallengeDetailScreen() {
 
   const body = () => {
     if (loading) {
+      // Ghost header card + a grid of the challenge's titles, so the page
+      // holds its shape instead of collapsing to a centred spinner.
       return (
-        <View style={styles.centered}>
-          <ActivityIndicator color={theme.textSecondary} />
+        <View style={styles.scrollContent}>
+          <SkeletonBlock style={styles.headerSkeleton} />
+          <MediaGridSkeleton count={6} />
         </View>
       );
     }
@@ -416,6 +420,11 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: Spacing.three,
     paddingBottom: Spacing.six,
+  },
+  headerSkeleton: {
+    height: 150,
+    borderRadius: Spacing.three,
+    marginBottom: Spacing.four,
   },
   card: {
     borderRadius: Spacing.three,

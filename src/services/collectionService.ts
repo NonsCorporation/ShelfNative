@@ -21,6 +21,18 @@ async function listCollections(): Promise<Collection[]> {
   return (data.collections ?? []) as Collection[];
 }
 
+// Another user's collections, for the read-only /u/[id]/library view. Served
+// by the same collection module (GET /api/users/:userId/collections) and
+// gated by their shelf privacy setting — a private library answers 403, which
+// degrades here to "no collections" rather than an error, since the shelf
+// fetch alongside it reports that case already.
+async function listUserCollections(userId: number): Promise<Collection[]> {
+  const res = await libraryFetch(`/api/users/${userId}/collections`);
+  if (!res.ok) return [];
+  const data = await res.json();
+  return (data.collections ?? []) as Collection[];
+}
+
 async function createCollection(name: string, parentId?: number | null): Promise<Collection> {
   const res = await libraryFetch('/api/collections', {
     method: 'POST',
@@ -83,6 +95,7 @@ async function setItemCollections(mediaId: number | string, collectionIds: numbe
 
 export const collectionService = {
   listCollections,
+  listUserCollections,
   createCollection,
   moveCollection,
   renameCollection,

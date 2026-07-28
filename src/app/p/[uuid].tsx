@@ -7,6 +7,7 @@ import { Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import AwardsSection from '@/components/awards-section';
+import { MediaGridSkeleton, SkeletonBlock } from '@/components/skeleton';
 import { Tappable } from '@/components/tappable';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -100,9 +101,24 @@ export default function PersonScreen() {
         </Pressable>
 
         {!data ? (
-          <View style={styles.centered}>
-            <ThemedText themeColor="textSecondary">{error ?? 'Loading…'}</ThemedText>
-          </View>
+          error ? (
+            <View style={styles.centered}>
+              <ThemedText themeColor="textSecondary">{error}</ThemedText>
+            </View>
+          ) : (
+            // Ghost header + credits grid in the page's own shape.
+            <View style={styles.scrollContent}>
+              <View style={styles.headerRow}>
+                <SkeletonBlock style={styles.photoWrap} />
+                <View style={styles.headerSkeletonText}>
+                  <SkeletonBlock style={styles.headerSkeletonName} />
+                  <SkeletonBlock style={styles.headerSkeletonMeta} />
+                  <SkeletonBlock style={styles.headerSkeletonMeta} />
+                </View>
+              </View>
+              <MediaGridSkeleton count={6} />
+            </View>
+          )
         ) : (
           <ScrollView contentContainerStyle={styles.scrollContent}>
             <View style={styles.headerRow}>
@@ -227,6 +243,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: Spacing.three,
+  },
+  headerSkeletonText: {
+    flex: 1,
+    minWidth: 0,
+    gap: Spacing.two,
+    paddingTop: Spacing.one,
+  },
+  headerSkeletonName: {
+    height: 20,
+    width: '70%',
+  },
+  headerSkeletonMeta: {
+    height: 12,
+    width: '45%',
   },
   photoWrap: {
     width: 88,

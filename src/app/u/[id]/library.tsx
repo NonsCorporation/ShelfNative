@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
-import { ReactNode, useCallback, useEffect, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { MediaGridSkeleton, MediaRowSkeleton } from '@/components/skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
@@ -22,6 +23,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { useTheme } from '@/hooks/use-theme';
 import { libraryFetch } from '@/lib/api';
 import { creatorLine, MediaType, statusLabel, STATUS_COLOR, TYPE_SYMBOL } from '@/lib/media';
+import { Collection, collectionService } from '@/services/collectionService';
 import { fetchPublicProfile } from '@/services/userService';
 
 const BACK_ICON = { ios: 'chevron.left' as const, android: 'arrow_back' as const, web: 'arrow_back' as const };
@@ -30,6 +32,12 @@ const CHEVRON_DOWN_ICON = { ios: 'chevron.down' as const, android: 'expand_more'
 const CHECK_ICON = { ios: 'checkmark' as const, android: 'check' as const, web: 'check' as const };
 const SORT_ASC_ICON = { ios: 'arrow.up' as const, android: 'arrow_upward' as const, web: 'arrow_upward' as const };
 const SORT_DESC_ICON = { ios: 'arrow.down' as const, android: 'arrow_downward' as const, web: 'arrow_downward' as const };
+const CHEVRON_UP_ICON = { ios: 'chevron.up' as const, android: 'expand_less' as const, web: 'expand_less' as const };
+const FOLDER_ICON = { ios: 'folder' as const, android: 'folder' as const, web: 'folder' as const };
+const RATED_ICON = { ios: 'star' as const, android: 'star' as const, web: 'star' as const };
+const REVIEWED_ICON = { ios: 'bubble.left' as const, android: 'chat_bubble' as const, web: 'chat_bubble' as const };
+const GRID_VIEW_ICON = { ios: 'square.grid.2x2' as const, android: 'grid_view' as const, web: 'grid_view' as const };
+const LIST_VIEW_ICON = { ios: 'list.bullet' as const, android: 'view_list' as const, web: 'view_list' as const };
 
 type ShelfStatus = 'wishlist' | 'active' | 'done' | 'dnf';
 type SortKey = 'added' | 'rating' | 'title' | 'year' | 'finished';
@@ -71,14 +79,21 @@ const PAGE_SIZE = 24;
 
 function Chip({
   label,
+  count,
   selected,
   onPress,
   leading,
+  trailing,
 }: {
   label: string;
+  count?: number;
   selected: boolean;
   onPress: () => void;
   leading?: ReactNode;
+  // Rendered inside the pill after the count — e.g. the expand chevron on a
+  // collection that has subfolders. A nested Pressable still gets its own
+  // taps in RN's touch handling, so it doesn't fire the chip's onPress.
+  trailing?: ReactNode;
 }) {
   const theme = useTheme();
   return (
@@ -97,7 +112,101 @@ function Chip({
         style={[styles.chipText, { color: selected ? theme.text : theme.textSecondary, fontWeight: selected ? '700' : '500' }]}>
         {label}
       </Text>
+      {typeof count === 'number' && <Text style={[styles.chipCount, { color: theme.textSecondary }]}>{count}</Text>}
+      {trailing}
     </Pressable>
+  );
+}
+
+type ColNode = Collection & { children: ColNode[] };
+
+// Builds a folder tree from a flat collection list. A collection whose parent
+// isn't present surfaces as a root itself rather than disappearing. Same as
+// the Library tab's own buildCollectionTree.
+function buildCollectionTree(cols: Collection[]): ColNode[] {
+  const byId = new Map<number, ColNode>();
+  cols.forEach((c) => byId.set(c.id, { ...c, children: [] }));
+  const roots: ColNode[] = [];
+  byId.forEach((node) => {
+    const parent = node.parent_id != null ? byId.get(node.parent_id) : undefined;
+    if (parent) parent.children.push(node);
+    else roots.push(node);
+  });
+  return roots;
+}
+
+// One nested level of the collection tree: a chip row for `nodes`, plus — for
+// any expanded one — its children directly underneath, indented a step
+// further. Read-only counterpart of the Library tab's CollectionChipRow (no
+// manage gear, since these are someone else's collections).
+function CollectionChipRow({
+  nodes,
+  depth,
+  activeId,
+  expandedIds,
+  onToggleExpand,
+  onSelect,
+  theme,
+}: {
+  nodes: ColNode[];
+  depth: number;
+  activeId: number | null;
+  expandedIds: Set<number>;
+  onToggleExpand: (id: number) => void;
+  onSelect: (id: number) => void;
+  theme: ReturnType<typeof useTheme>;
+}) {
+  return (
+    <>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={[styles.chipRow, { paddingLeft: depth * Spacing.four }]}>
+        {nodes.map((node) => {
+          const hasChildren = node.children.length > 0;
+          const expanded = expandedIds.has(node.id);
+          return (
+            <Chip
+              key={node.id}
+              label={node.name}
+              count={node.count}
+              selected={activeId === node.id}
+              onPress={() => onSelect(node.id)}
+              leading={
+                <SymbolView name={FOLDER_ICON} tintColor={activeId === node.id ? theme.text : theme.textSecondary} size={13} />
+              }
+              trailing={
+                hasChildren ? (
+                  <Pressable onPress={() => onToggleExpand(node.id)} hitSlop={8} style={styles.chipExpandButton}>
+                    <SymbolView
+                      name={expanded ? CHEVRON_UP_ICON : CHEVRON_DOWN_ICON}
+                      tintColor={theme.textSecondary}
+                      size={11}
+                    />
+                  </Pressable>
+                ) : undefined
+              }
+            />
+          );
+        })}
+      </ScrollView>
+      {nodes.map(
+        (node) =>
+          expandedIds.has(node.id) &&
+          node.children.length > 0 && (
+            <CollectionChipRow
+              key={node.id}
+              nodes={node.children}
+              depth={depth + 1}
+              activeId={activeId}
+              expandedIds={expandedIds}
+              onToggleExpand={onToggleExpand}
+              onSelect={onSelect}
+              theme={theme}
+            />
+          )
+      )}
+    </>
   );
 }
 
@@ -121,8 +230,16 @@ function IconToggle({ icon, selected, onPress }: { icon: SymbolViewProps['name']
 // Port of nons-library's /u/[id]/library screen — a read-only, Goodreads-
 // style view of another user's (or your own) full shelf, filterable/
 // sortable server-side via nons-library-server's GET /api/users/:id/shelf.
-// Trimmed down from the "Mine" Library tab ((tabs)/library.tsx): no collection
-// or list creation/editing, since those only make sense on your own shelf.
+// Carries the same browsing controls as the "Mine" Library tab
+// ((tabs)/library.tsx) — search, status, collections (as a folder tree),
+// type/rated/reviewed filters, sort, and a grid/list toggle. What it drops is
+// the *editing*: no creating, renaming, reparenting or deleting collections,
+// since those only make sense on your own shelf. Their collections come from
+// GET /api/users/:id/collections, which the server gates behind the same
+// privacy setting as the shelf itself.
+//
+// Lists aren't shown here: the server exposes a single list publicly
+// (GET /api/lists/:id) but has no "this user's lists" endpoint to enumerate.
 export default function UserLibraryScreen() {
   const { id: routeId } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
@@ -176,9 +293,40 @@ export default function UserLibraryScreen() {
 
   const [selectedTypes, setSelectedTypes] = useState<Set<MediaType>>(new Set());
   const [statusFilter, setStatusFilter] = useState<'all' | ShelfStatus>('all');
+  const [ratedOnly, setRatedOnly] = useState(false);
+  const [reviewedOnly, setReviewedOnly] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('added');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const [view, setView] = useState<'grid' | 'list'>('grid');
+
+  // This user's collections, browsable the same way as your own on the
+  // Library tab — read-only here (no create/rename/delete/reparent), since
+  // those only make sense on your own shelf. Served by
+  // GET /api/users/:id/collections and gated by their shelf privacy.
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const [collectionId, setCollectionId] = useState<number | null>(null);
+  const [expandedCollectionIds, setExpandedCollectionIds] = useState<Set<number>>(new Set());
+  const toggleCollectionExpanded = useCallback((id: number) => {
+    setExpandedCollectionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+  const collectionTree = useMemo(() => buildCollectionTree(collections), [collections]);
+
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    collectionService.listUserCollections(userId).then((cols) => {
+      if (!cancelled) setCollections(cols);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
 
   const toggleType = useCallback((type: MediaType) => {
     setSelectedTypes((prev) => {
@@ -194,12 +342,15 @@ export default function UserLibraryScreen() {
       const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
       if (statusFilter !== 'all') params.set('status', statusFilter);
       if (selectedTypes.size > 0) params.set('type', [...selectedTypes].join(','));
+      if (collectionId !== null) params.set('collection_id', String(collectionId));
       if (query.trim()) params.set('q', query.trim());
+      if (ratedOnly) params.set('rated_only', '1');
+      if (reviewedOnly) params.set('reviewed_only', '1');
       params.set('sort', sortKey);
       params.set('dir', sortDir);
       return params;
     },
-    [statusFilter, selectedTypes, query, sortKey, sortDir]
+    [statusFilter, selectedTypes, collectionId, query, ratedOnly, reviewedOnly, sortKey, sortDir]
   );
 
   const load = useCallback(async () => {
@@ -270,14 +421,17 @@ export default function UserLibraryScreen() {
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <FlatList
+          // Re-keyed on view: FlatList can't change numColumns on an existing
+          // instance, so it has to remount when switching grid/list.
+          key={view}
           data={items ?? []}
           onEndReached={loadMore}
           onEndReachedThreshold={0.5}
-          numColumns={2}
+          numColumns={view === 'grid' ? 2 : 1}
           keyExtractor={(item) => String(item.id)}
           style={styles.list}
           contentContainerStyle={[styles.listContent, { paddingBottom: BottomTabInset + Spacing.three }]}
-          columnWrapperStyle={styles.columnWrapper}
+          columnWrapperStyle={view === 'grid' ? styles.columnWrapper : undefined}
           ListHeaderComponent={
             <View style={styles.toolbar}>
               <View style={styles.titleRow}>
@@ -315,10 +469,76 @@ export default function UserLibraryScreen() {
                 ))}
               </ScrollView>
 
+              {/* Their collections — same chip tree as the Library tab, minus
+                  the manage gear and "New collection" (read-only here). */}
+              {collections.length > 0 && (
+                <>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                    <Chip label="All" selected={collectionId === null} onPress={() => setCollectionId(null)} />
+                    {collectionTree.map((node) => {
+                      const hasChildren = node.children.length > 0;
+                      const expanded = expandedCollectionIds.has(node.id);
+                      return (
+                        <Chip
+                          key={node.id}
+                          label={node.name}
+                          count={node.count}
+                          selected={collectionId === node.id}
+                          onPress={() => setCollectionId(node.id)}
+                          leading={
+                            <SymbolView
+                              name={FOLDER_ICON}
+                              tintColor={collectionId === node.id ? theme.text : theme.textSecondary}
+                              size={13}
+                            />
+                          }
+                          trailing={
+                            hasChildren ? (
+                              <Pressable
+                                onPress={() => toggleCollectionExpanded(node.id)}
+                                hitSlop={8}
+                                style={styles.chipExpandButton}>
+                                <SymbolView
+                                  name={expanded ? CHEVRON_UP_ICON : CHEVRON_DOWN_ICON}
+                                  tintColor={theme.textSecondary}
+                                  size={11}
+                                />
+                              </Pressable>
+                            ) : undefined
+                          }
+                        />
+                      );
+                    })}
+                  </ScrollView>
+
+                  {/* Subfolder rows — one per expanded collection, indented a
+                      step further each time it recurses. */}
+                  {collectionTree.map(
+                    (node) =>
+                      expandedCollectionIds.has(node.id) &&
+                      node.children.length > 0 && (
+                        <CollectionChipRow
+                          key={node.id}
+                          nodes={node.children}
+                          depth={1}
+                          activeId={collectionId}
+                          expandedIds={expandedCollectionIds}
+                          onToggleExpand={toggleCollectionExpanded}
+                          onSelect={setCollectionId}
+                          theme={theme}
+                        />
+                      )
+                  )}
+                </>
+              )}
+
               <View style={styles.iconToggleRow}>
                 <IconToggle icon={TYPE_SYMBOL.book} selected={selectedTypes.has('book')} onPress={() => toggleType('book')} />
                 <IconToggle icon={TYPE_SYMBOL.movie} selected={selectedTypes.has('movie')} onPress={() => toggleType('movie')} />
                 <IconToggle icon={TYPE_SYMBOL.series} selected={selectedTypes.has('series')} onPress={() => toggleType('series')} />
+                <View style={[styles.iconToggleDivider, { backgroundColor: theme.backgroundElement }]} />
+                <IconToggle icon={REVIEWED_ICON} selected={reviewedOnly} onPress={() => setReviewedOnly((v) => !v)} />
+                <IconToggle icon={RATED_ICON} selected={ratedOnly} onPress={() => setRatedOnly((v) => !v)} />
               </View>
 
               <View style={styles.sortRow}>
@@ -331,14 +551,38 @@ export default function UserLibraryScreen() {
                   style={[styles.sortDirButton, { backgroundColor: theme.backgroundElement }]}>
                   <SymbolView name={sortDir === 'asc' ? SORT_ASC_ICON : SORT_DESC_ICON} tintColor={theme.text} size={16} />
                 </Pressable>
+
+                <View style={[styles.viewToggleGroup, { borderColor: theme.backgroundElement }]}>
+                  <Pressable
+                    onPress={() => setView('grid')}
+                    style={[styles.viewToggleButton, view === 'grid' && { backgroundColor: theme.backgroundSelected }]}>
+                    <SymbolView name={GRID_VIEW_ICON} tintColor={view === 'grid' ? theme.text : theme.textSecondary} size={16} />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setView('list')}
+                    style={[styles.viewToggleButton, view === 'list' && { backgroundColor: theme.backgroundSelected }]}>
+                    <SymbolView name={LIST_VIEW_ICON} tintColor={view === 'list' ? theme.text : theme.textSecondary} size={16} />
+                  </Pressable>
+                </View>
               </View>
             </View>
           }
           ListEmptyComponent={
             items === null ? (
-              <ThemedText themeColor="textSecondary" style={styles.centerText}>
-                {error ?? 'Loading…'}
-              </ThemedText>
+              error ? (
+                <ThemedText themeColor="textSecondary" style={styles.centerText}>
+                  {error}
+                </ThemedText>
+              ) : // Ghosts in the shape of whichever view is active.
+              view === 'grid' ? (
+                <MediaGridSkeleton count={6} />
+              ) : (
+                <View>
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <MediaRowSkeleton key={i} />
+                  ))}
+                </View>
+              )
             ) : (
               <ThemedText themeColor="textSecondary" style={styles.centerText}>
                 Nothing here yet.
@@ -354,37 +598,74 @@ export default function UserLibraryScreen() {
               </ThemedText>
             ) : null
           }
-          renderItem={({ item }) => (
-            <Link href={{ pathname: '/media/[id]', params: { id: String(item.media_id) } }} asChild>
-              <Pressable style={styles.cardWrap}>
-                <ThemedView type="backgroundElement" style={styles.card}>
-                  <View style={styles.coverWrap}>
-                    <Image
-                      source={item.edition?.cover_url || item.media.cover_url ? { uri: item.edition?.cover_url || item.media.cover_url } : undefined}
-                      style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}
-                      contentFit="cover"
-                    />
-                    <View style={[styles.statusBadge, { backgroundColor: `${STATUS_COLOR[item.status]}d0` }]}>
-                      <Text style={styles.statusBadgeText}>{statusLabel(item.status, item.media.type)}</Text>
+          renderItem={({ item }) => {
+            const coverUrl = item.edition?.cover_url || item.media.cover_url;
+            const title = item.edition?.title || item.media.title;
+
+            if (view === 'list') {
+              return (
+                <Link href={{ pathname: '/media/[id]', params: { id: String(item.media_id) } }} asChild>
+                  <Pressable>
+                    <ThemedView type="backgroundElement" style={[styles.listCard, { borderColor: theme.backgroundSelected }]}>
+                      <Image
+                        source={coverUrl ? { uri: coverUrl } : undefined}
+                        style={[styles.listCover, { backgroundColor: theme.backgroundSelected }]}
+                        contentFit="cover"
+                      />
+                      <View style={styles.listCardBody}>
+                        <View style={[styles.listStatusPill, { backgroundColor: `${STATUS_COLOR[item.status]}22` }]}>
+                          <Text style={[styles.listStatusPillText, { color: STATUS_COLOR[item.status] }]}>
+                            {statusLabel(item.status, item.media.type)}
+                          </Text>
+                        </View>
+                        <ThemedText type="smallBold" numberOfLines={1}>
+                          {title}
+                        </ThemedText>
+                        {creatorLine(item.media) && (
+                          <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                            {creatorLine(item.media)}
+                          </ThemedText>
+                        )}
+                      </View>
+                      <SymbolView name={TYPE_SYMBOL[item.media.type]} tintColor={theme.textSecondary} size={14} />
+                    </ThemedView>
+                  </Pressable>
+                </Link>
+              );
+            }
+
+            return (
+              <Link href={{ pathname: '/media/[id]', params: { id: String(item.media_id) } }} asChild>
+                <Pressable style={styles.cardWrap}>
+                  <ThemedView type="backgroundElement" style={styles.card}>
+                    <View style={styles.coverWrap}>
+                      <Image
+                        source={coverUrl ? { uri: coverUrl } : undefined}
+                        style={[styles.cover, { backgroundColor: theme.backgroundSelected }]}
+                        contentFit="cover"
+                      />
+                      <View style={[styles.statusBadge, { backgroundColor: `${STATUS_COLOR[item.status]}d0` }]}>
+                        <Text style={styles.statusBadgeText}>{statusLabel(item.status, item.media.type)}</Text>
+                      </View>
+                      <View style={styles.typeBadge}>
+                        <SymbolView name={TYPE_SYMBOL[item.media.type]} tintColor="#ffffff" size={14} />
+                      </View>
                     </View>
-                    <View style={styles.typeBadge}>
-                      <SymbolView name={TYPE_SYMBOL[item.media.type]} tintColor="#ffffff" size={14} />
-                    </View>
-                  </View>
-                  <View style={styles.cardBody}>
-                    <ThemedText type="smallBold" numberOfLines={2} style={styles.cardTitle}>
-                      {item.edition?.title || item.media.title}
-                    </ThemedText>
-                    {creatorLine(item.media) && (
-                      <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                        {creatorLine(item.media)}
+                    <View style={styles.cardBody}>
+                      <ThemedText type="smallBold" numberOfLines={2} style={styles.cardTitle}>
+                        {title}
                       </ThemedText>
-                    )}
-                  </View>
-                </ThemedView>
-              </Pressable>
-            </Link>
-          )}
+                      {creatorLine(item.media) && (
+                        <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                          {creatorLine(item.media)}
+                        </ThemedText>
+                      )}
+                    </View>
+                  </ThemedView>
+                </Pressable>
+              </Link>
+            );
+          }}
         />
       </SafeAreaView>
 
@@ -442,6 +723,35 @@ const styles = StyleSheet.create({
   columnWrapper: {
     gap: Spacing.three,
   },
+  listCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    borderRadius: Spacing.two,
+    borderWidth: 1,
+    padding: Spacing.two,
+    marginBottom: Spacing.two,
+  },
+  listCover: {
+    width: 44,
+    aspectRatio: 2 / 3,
+    borderRadius: Spacing.one,
+  },
+  listCardBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  listStatusPill: {
+    alignSelf: 'flex-start',
+    borderRadius: Spacing.four,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: 1,
+  },
+  listStatusPillText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
   toolbar: {
     gap: Spacing.three,
     paddingBottom: Spacing.four,
@@ -486,6 +796,12 @@ const styles = StyleSheet.create({
   chipText: {
     fontSize: 13,
   },
+  chipCount: {
+    fontSize: 11,
+  },
+  chipExpandButton: {
+    paddingLeft: Spacing.one,
+  },
   statusDot: {
     width: 8,
     height: 8,
@@ -503,6 +819,22 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  iconToggleDivider: {
+    width: 1,
+    height: 20,
+    marginHorizontal: Spacing.one,
+  },
+  viewToggleGroup: {
+    flexDirection: 'row',
+    borderWidth: 1,
+    borderRadius: Spacing.two,
+    overflow: 'hidden',
+    marginLeft: 'auto',
+  },
+  viewToggleButton: {
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: Spacing.one + 2,
   },
   sortRow: {
     flexDirection: 'row',

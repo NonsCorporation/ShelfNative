@@ -6,6 +6,7 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, Vi
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ShelfStatusSheet } from '@/components/shelf-status-sheet';
+import { MediaGridSkeleton, SkeletonBlock } from '@/components/skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
@@ -302,8 +303,15 @@ export default function SearchScreen() {
               </ThemedText>
             </View>
           ) : peopleLoading ? (
-            <View style={styles.centered}>
-              <ActivityIndicator color={theme.textSecondary} />
+            // Ghost person cards, reusing the real card's own layout styles so
+            // the grid keeps its footprint while results load.
+            <View style={[styles.gridContent, styles.peopleSkeletonGrid]}>
+              {Array.from({ length: 6 }).map((_, i) => (
+                <View key={i} style={styles.personCard}>
+                  <SkeletonBlock style={styles.personAvatarWrap} />
+                  <SkeletonBlock style={styles.personNameSkeleton} />
+                </View>
+              ))}
             </View>
           ) : people.length === 0 ? (
             <View style={styles.centered}>
@@ -349,8 +357,10 @@ export default function SearchScreen() {
             </ThemedText>
           </View>
         ) : loading ? (
-          <View style={styles.centered}>
-            <ActivityIndicator color={theme.textSecondary} />
+          // Ghost cards in the results grid's own shape, so it doesn't
+          // collapse to a centred spinner and then jump back open.
+          <View style={styles.gridContent}>
+            <MediaGridSkeleton count={6} />
           </View>
         ) : importing ? (
           <View style={styles.centered}>
@@ -527,6 +537,14 @@ const styles = StyleSheet.create({
     maxWidth: '33.33%',
     alignItems: 'center',
     marginBottom: Spacing.four,
+  },
+  peopleSkeletonGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  personNameSkeleton: {
+    height: 11,
+    width: '70%',
   },
   personAvatarWrap: {
     width: '80%',
