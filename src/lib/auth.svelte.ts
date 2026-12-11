@@ -18,6 +18,9 @@ export interface LibraryUser {
   name?: string;
   first_name?: string;
   last_name?: string;
+  bio?: string;
+  location_country?: string;
+  location_city?: string;
   avatar_url?: string;
 }
 
