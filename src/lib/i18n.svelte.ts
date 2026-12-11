@@ -1,18 +1,17 @@
 import { LOCALES, type Key, type Lang } from './locales.generated';
 
-// The app speaks the web client's three languages (en/ru/ro), taken from the
-// phone's language; strings come from the client's own locale files (see
-// scripts/sync-locales.mjs). A key missing in a language falls back to English.
+// Strings come from the web client's own locale files (see
+// scripts/sync-locales.mjs), which also carry Russian and Romanian. The app is
+// English unless a language was chosen explicitly (localStorage 'lang'); it does
+// not follow the phone's language. A key missing in a language falls back to English.
 
-function detect(): Lang {
-  const tag = (typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'en').toLowerCase();
-  if (tag.startsWith('ru')) return 'ru';
-  if (tag.startsWith('ro')) return 'ro';
-  return 'en';
+function initial(): Lang {
+  const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('lang') : null;
+  return saved === 'ru' || saved === 'ro' ? saved : 'en';
 }
 
 class I18n {
-  lang = $state<Lang>(detect());
+  lang = $state<Lang>(initial());
 }
 
 export const i18n = new I18n();

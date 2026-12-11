@@ -113,8 +113,6 @@
 {/snippet}
 
 <main>
-  <div class="glow" aria-hidden="true"></div>
-
   <header class="hero" class:compact={mode !== 'login'}>
     {#if mode !== 'login'}
       <button type="button" class="back" aria-label={t('authBack')} onclick={() => go('login')} in:fade={{ duration: 150 }}>
@@ -259,16 +257,6 @@
     user-select: text;
   }
 
-  .glow {
-    position: absolute;
-    inset: 0 0 auto 0;
-    height: 62%;
-    pointer-events: none;
-    background:
-      radial-gradient(120% 70% at 50% -10%, rgba(103, 104, 171, 0.42), transparent 70%),
-      radial-gradient(60% 40% at 85% 25%, rgba(103, 104, 171, 0.14), transparent 70%);
-  }
-
   /* ── Hero ─────────────────────────────────────────────────────────────── */
   .hero {
     position: relative;
@@ -295,9 +283,8 @@
     padding: 20px;
     flex: none;
     border-radius: 26px;
-    background: linear-gradient(160deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.03));
+    background: var(--container);
     border: 1px solid var(--border);
-    box-shadow: 0 12px 40px rgba(103, 104, 171, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
     transition: width 0.25s, height 0.25s, padding 0.25s, border-radius 0.25s;
   }
   .compact .mark {
@@ -352,7 +339,6 @@
     border-radius: 28px 28px 0 0;
     border-top: 1px solid var(--border);
     background: var(--container);
-    box-shadow: 0 -20px 60px rgba(0, 0, 0, 0.4);
   }
   form {
     display: grid;
@@ -384,7 +370,7 @@
     padding: 0 14px;
   }
   .field:focus-within {
-    background: rgba(103, 104, 171, 0.1);
+    background: var(--surface);
   }
   .field svg:not(.eye svg) {
     flex: none;
@@ -463,19 +449,18 @@
     border-radius: 16px;
     font-size: 1rem;
     font-weight: 600;
-    transition: transform 0.12s, opacity 0.15s, filter 0.15s;
+    transition: transform 0.12s, opacity 0.15s;
   }
   .btn:active:not(:disabled) {
     transform: scale(0.975);
-    filter: brightness(1.12);
+    opacity: 0.9;
   }
   .btn:disabled {
     opacity: 0.55;
   }
   .primary {
-    background: linear-gradient(180deg, #7576bd, var(--primary));
+    background: var(--primary);
     color: #fff;
-    box-shadow: 0 8px 24px rgba(103, 104, 171, 0.4);
   }
   .google {
     margin-top: 0;

@@ -124,9 +124,35 @@ class Auth {
     }
   }
 
-  /** Opens Google's consent screen in the system browser. */
+  /**
+   * Google sign-in. First the system account sheet (Credential Manager, like other
+   * native apps); if that isn't available on this device or isn't set up yet, the
+   * browser route.
+   */
   async google() {
     this.googleError = '';
+    this.exchanging = true;
+    try {
+      const r = await invoke<{ outcome: string; code?: string; detail?: string }>('google_native');
+      if (r.outcome === 'signedIn') {
+        await this.refreshUser();
+        return;
+      }
+      if (r.outcome === 'cancelled') return;
+      if (r.outcome === 'failed') {
+        this.googleError = googleError(r.code ?? '');
+        return;
+      }
+      console.warn('native Google sheet unavailable, using the browser:', r.detail);
+    } catch (e) {
+      console.warn('native Google sign-in failed, using the browser:', e);
+    } finally {
+      this.exchanging = false;
+    }
+    await this.#googleInBrowser();
+  }
+
+  async #googleInBrowser() {
     try {
       await openUrl(await invoke<string>('google_start'));
     } catch {

@@ -13,7 +13,8 @@
     "tauri": "tauri",
     "android:dev": "node scripts/android-dev.mjs",
     "android:dev:local": "node scripts/android-dev.mjs --local",
-    "sync:locales": "node scripts/sync-locales.mjs"
+    "sync:locales": "node scripts/sync-locales.mjs",
+    "android:attach": "node scripts/android-dev.mjs --attach"
   },
   "license": "MIT",
   "dependencies": {

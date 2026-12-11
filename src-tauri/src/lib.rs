@@ -7,11 +7,16 @@
 //! cookie jar (persisted to the app data dir, so the user stays signed in across
 //! launches) and transparently renews an expired access token.
 //!
-//! Google sign-in runs in the system browser (Google refuses embedded
-//! WebViews), whose cookie jar is not ours. So it hands the app a one-time code
-//! through the `someshelf://auth` deep link, and the app redeems it together with
-//! a PKCE verifier that never left Rust (see `google_start` / `google_finish`;
-//! server side: auth_handler/native.go).
+//! Google sign-in has two routes:
+//!  * `google_native` — the system account sheet (Credential Manager). The server
+//!    issues a one-time nonce, the sheet returns a Google ID token carrying it, and
+//!    the server verifies the token and sets the session on this app's own request.
+//!  * `google_start` / `google_finish` — the browser route, used when the sheet is
+//!    unavailable (no Play services, not set up in Google Cloud yet). Google refuses
+//!    embedded WebViews and the browser's cookie jar isn't ours, so it hands the app a
+//!    one-time code through the `someshelf://auth` deep link, redeemed with a PKCE
+//!    verifier that never left Rust.
+//!  Server side of both: auth_handler/native.go.
 
 use std::{
     fs,
@@ -28,7 +33,8 @@ use reqwest::{header::HeaderValue, Client, Method, Url};
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tauri::{async_runtime::Mutex, Manager, State};
+use tauri::{async_runtime::Mutex, AppHandle, Manager, State};
+use tauri_plugin_google_signin::{Error as SigninError, GoogleSigninExt};
 
 /// The API this build talks to. Override at build time to point a dev build at
 /// a local backend (`npm run android:dev:local` does this).
@@ -203,6 +209,54 @@ async fn google_finish(state: State<'_, Api>, code: String) -> Result<ApiRespons
     state.call(&Method::POST, "/api/auth/native/exchange", &body).await
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeSignIn {
+    /// "signedIn" | "cancelled" | "failed" | "unavailable" (use the browser route).
+    outcome: &'static str,
+    /// The server's auth_error code when `outcome` is "failed".
+    code: Option<String>,
+    /// Why the system sheet wasn't usable, for the log.
+    detail: Option<String>,
+}
+
+impl NativeSignIn {
+    fn of(outcome: &'static str) -> Self {
+        Self { outcome, code: None, detail: None }
+    }
+}
+
+/// Google sign-in through the system account sheet.
+#[tauri::command]
+async fn google_native(app: AppHandle, state: State<'_, Api>) -> Result<NativeSignIn, String> {
+    let unavailable = |detail: String| NativeSignIn { detail: Some(detail), ..NativeSignIn::of("unavailable") };
+
+    // 1. A one-time nonce, and the Web client id to ask Google for a token for.
+    let issued = state.call(&Method::POST, "/api/auth/google/native/nonce", &None).await?;
+    let (Some(nonce), Some(client_id)) = (
+        issued.body.get("nonce").and_then(Value::as_str),
+        issued.body.get("client_id").and_then(Value::as_str),
+    ) else {
+        return Ok(unavailable(format!("server issued no nonce (HTTP {})", issued.status)));
+    };
+
+    // 2. Google's account sheet.
+    let id_token = match app.google_signin().sign_in(client_id, nonce).await {
+        Ok(token) => token,
+        Err(SigninError::Cancelled) => return Ok(NativeSignIn::of("cancelled")),
+        Err(e) => return Ok(unavailable(e.to_string())),
+    };
+
+    // 3. The server verifies the token and sets the session cookies.
+    let body = Some(serde_json::json!({ "id_token": id_token, "nonce": nonce }));
+    let res = state.call(&Method::POST, "/api/auth/google/native", &body).await?;
+    if (200..300).contains(&res.status) {
+        return Ok(NativeSignIn::of("signedIn"));
+    }
+    let code = res.body.get("code").and_then(Value::as_str).unwrap_or("google_failed").to_owned();
+    Ok(NativeSignIn { code: Some(code), ..NativeSignIn::of("failed") })
+}
+
 /// Forgets the session (after the server-side logout).
 #[tauri::command]
 fn clear_session(state: State<'_, Api>) {
@@ -219,6 +273,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_google_signin::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let jar = Arc::new(Jar::load(dir.join("cookies.json")));
@@ -235,7 +290,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, google_start, google_finish, clear_session, config])
+        .invoke_handler(tauri::generate_handler![api, google_native, google_start, google_finish, clear_session, config])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
