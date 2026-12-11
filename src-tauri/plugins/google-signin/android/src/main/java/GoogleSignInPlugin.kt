@@ -1,6 +1,7 @@
 package com.someshelf.googlesignin
 
 import android.app.Activity
+import android.util.Log
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
@@ -36,6 +37,10 @@ class SignInArgs {
 class GoogleSignInPlugin(private val activity: Activity) : Plugin(activity) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+    private companion object {
+        const val TAG = "GoogleSignIn"
+    }
+
     @Command
     fun signIn(invoke: Invoke) {
         val args = invoke.parseArgs(SignInArgs::class.java)
@@ -62,10 +67,15 @@ class GoogleSignInPlugin(private val activity: Activity) : Plugin(activity) {
                     invoke.reject("Unexpected credential type: ${credential.type}", "failed")
                 }
             } catch (e: GetCredentialCancellationException) {
-                invoke.reject("Sign-in cancelled", "cancelled")
+                // Also what Google reports when an account is picked but the app isn't
+                // registered for it (Android OAuth client missing in Google Cloud).
+                Log.w(TAG, "sign-in cancelled: ${e.type}: ${e.message}")
+                invoke.reject("${e.type}: ${e.message}", "cancelled")
             } catch (e: NoCredentialException) {
+                Log.w(TAG, "no credential: ${e.type}: ${e.message}")
                 invoke.reject("No Google account available", "no_credential")
             } catch (e: GetCredentialException) {
+                Log.w(TAG, "sign-in failed: ${e.type}: ${e.message}")
                 invoke.reject("${e.type}: ${e.message}", "failed")
             } catch (e: GoogleIdTokenParsingException) {
                 invoke.reject("Invalid Google ID token: ${e.message}", "failed")
