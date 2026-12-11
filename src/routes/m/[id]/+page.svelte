@@ -137,7 +137,13 @@
         {/if}
       </div>
       <h1>{media.title}</h1>
-      <p class="by">{creatorLine(media)}</p>
+      <p class="by">
+        {#if media.maker_uuid}
+          <a href={`/p/${media.maker_uuid}`}>{media.type === 'book' ? media.author : media.director}</a>{media.year ? ` · ${media.year}` : ''}
+        {:else}
+          {creatorLine(media)}
+        {/if}
+      </p>
       {#if meta}<p class="meta">{meta}</p>{/if}
       {#if media.genres?.length}
         <ul class="genres">
@@ -270,6 +276,11 @@
     margin: 6px 0 0;
     color: var(--text-muted);
     font-size: 0.9rem;
+  }
+    .by a {
+    color: var(--text);
+    text-decoration: none;
+    border-bottom: 1px solid var(--border);
   }
   .meta {
     margin: 2px 0 0;
