@@ -1,6 +1,9 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { api } from '$lib/api';
+  import MediaEpisodes from '$lib/MediaEpisodes.svelte';
+  import MediaProgress from '$lib/MediaProgress.svelte';
+  import MediaReviews from '$lib/MediaReviews.svelte';
   import { t } from '$lib/i18n.svelte';
   import {
     creatorLine,
@@ -19,6 +22,7 @@
   let status = $state<ShelfStatus | null>(null);
   let rating = $state(0); // 0 = not rated, 1–10
   let favorite = $state(false);
+  let ownReview = $state('');
   let loading = $state(true);
   let missing = $state(false);
   let busy = $state(false);
@@ -38,11 +42,12 @@
     media = res.body;
     const mid = res.body.id;
     const [rat, fav, sts] = await Promise.all([
-      api.get<{ own?: number }>(`/api/media/${mid}/rating`),
+      api.get<{ own?: number; own_review?: string }>(`/api/media/${mid}/rating`),
       api.get<{ liked?: boolean }>(`/api/media/${mid}/favorite`),
       api.get<{ statuses?: Record<string, ShelfStatus> }>(`/api/shelf/statuses?ids=${mid}`),
     ]);
     rating = (rat.ok && rat.body.own) || 0;
+    ownReview = (rat.ok && rat.body.own_review) || '';
     favorite = fav.ok && Boolean(fav.body.liked);
     status = (sts.ok && sts.body.statuses?.[String(mid)]) || null;
     loading = false;
@@ -194,6 +199,13 @@
       {/if}
     </section>
 
+    {#if status === 'active' && media.type === 'book'}
+      <MediaProgress mediaId={media.id} pages={media.pages} />
+    {/if}
+    {#if media.type === 'series'}
+      <MediaEpisodes mediaId={media.id} />
+    {/if}
+
     <section class="about">
       <h2>{t('description')}</h2>
       {#if description}
@@ -205,6 +217,8 @@
         <p class="muted">{t('noDescription')}</p>
       {/if}
     </section>
+
+    <MediaReviews mediaId={media.id} bind:own={ownReview} shelved={status !== null} />
   {/if}
 </div>
 
