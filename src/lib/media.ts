@@ -1,7 +1,11 @@
+import { t } from './i18n.svelte';
+
 export type MediaType = 'book' | 'movie' | 'series';
 export type ShelfStatus = 'wishlist' | 'active' | 'done' | 'dnf';
 
-// Same colors as the web client's STATUS_COLOR, so a status reads the same everywhere.
+export const STATUS_ORDER: ShelfStatus[] = ['wishlist', 'active', 'done', 'dnf'];
+
+// The web client's STATUS_COLOR, so a status reads the same everywhere.
 export const STATUS_COLOR: Record<ShelfStatus, string> = {
   wishlist: '#6768ab',
   active: '#f5a623',
@@ -9,19 +13,32 @@ export const STATUS_COLOR: Record<ShelfStatus, string> = {
   dnf: '#647da3',
 };
 
-export const STATUSES: ShelfStatus[] = ['wishlist', 'active', 'done', 'dnf'];
+/** Shelf tab names (the web client's SHELF_META keys). */
+export function shelfTabLabel(status: ShelfStatus): string {
+  switch (status) {
+    case 'wishlist':
+      return t('shelfWishlist');
+    case 'active':
+      return t('shelfActive');
+    case 'done':
+      return t('shelfDone');
+    case 'dnf':
+      return t('shelfDNF');
+  }
+}
 
-export function statusLabel(status: ShelfStatus, type: MediaType): string {
+/** Type-aware label for one item's status (book vs film phrasing). */
+export function statusLabel(type: MediaType, status: ShelfStatus): string {
   const book = type === 'book';
   switch (status) {
     case 'wishlist':
-      return book ? 'Want to read' : 'Want to watch';
+      return book ? t('wantToRead') : t('wantToWatch');
     case 'active':
-      return book ? 'Reading' : 'Watching';
+      return book ? t('reading') : t('watching');
     case 'done':
-      return book ? 'Read' : 'Watched';
+      return book ? t('read') : t('watched');
     case 'dnf':
-      return 'Did not finish';
+      return t('didNotFinish');
   }
 }
 
@@ -38,7 +55,7 @@ export interface Media {
 
 /** A shelf entry may pin a specific edition whose cover/title replace the work's. */
 export interface ShelfItem {
-  id: number;
+  id?: number;
   media_id: number;
   status: ShelfStatus;
   created_at: number;

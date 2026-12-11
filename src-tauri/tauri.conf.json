@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Shelf",
+  "productName": "SomeShelf",
   "version": "0.1.0",
   "identifier": "com.someshelf",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Shelf",
+        "title": "SomeShelf",
         "width": 800,
         "height": 600
       }
@@ -37,8 +37,9 @@
       "mobile": [
         {
           "scheme": [
-            "shelfnative"
+            "someshelf"
           ],
+          "host": "auth",
           "appLink": false
         }
       ]

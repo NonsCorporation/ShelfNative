@@ -1,125 +1,159 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { nons } from './api';
+import { api, setOnSessionExpired } from './api';
+import { t } from './i18n.svelte';
 
-// Shelf has no login form or user table of its own. Signing in opens nons's
-// hosted login page in the system browser (Google rejects embedded WebViews,
-// and the app never touches a password). When that page finishes it redirects
-// to `shelfnative://?rt=<one-time refresh token>`; we exchange that token for
-// real session cookies via /api/auth/mobile-session — a request made by the
-// app itself, so the Set-Cookie lands in the app's own cookie jar.
+// Mirrors the web client's AuthContext/authService against the same backend,
+// which is its own identity provider. Password flows set the session cookies in
+// Rust's jar directly; Google runs in the system browser and returns through the
+// someshelf://auth deep link (see src-tauri/src/lib.rs).
 
-const REDIRECT_URI = 'shelfnative://';
-
-export interface User {
-  id: string;
-  email: string;
+/** Shape of GET /api/me. */
+export interface LibraryUser {
+  id: number;
+  uuid?: string;
   username: string;
-  name: string;
-  avatar?: string;
-}
-
-interface RawUser {
-  id?: number | string;
-  email?: string;
-  username?: string;
+  email: string;
   name?: string;
-  surname?: string;
-  profile_picture?: string | null;
+  first_name?: string;
+  last_name?: string;
+  avatar_url?: string;
 }
 
-function mapUser(d: RawUser): User {
-  return {
-    id: String(d.id ?? ''),
-    email: d.email ?? '',
-    username: d.username ?? '',
-    name: [d.name, d.surname].filter(Boolean).join(' ') || d.username || '',
-    avatar: d.profile_picture ?? undefined,
-  };
+export type AuthResult = { ok: true } | { ok: false; error: string };
+
+async function post(path: string, body?: unknown): Promise<AuthResult> {
+  try {
+    const res = await api.post<{ error?: string }>(path, body);
+    if (res.ok) return { ok: true };
+    const error = typeof res.body === 'object' && typeof res.body?.error === 'string' ? res.body.error : '';
+    return { ok: false, error: error || 'Something went wrong. Please try again.' };
+  } catch {
+    return { ok: false, error: 'Could not reach the server. Please try again.' };
+  }
+}
+
+// ?auth_error=<code> from the server's Google callback, as the web client words it.
+function googleError(code: string): string {
+  switch (code) {
+    case 'google_unverified':
+      return t('authErrGoogleUnverified');
+    case 'banned':
+      return t('authErrBanned');
+    case 'deleted':
+      return t('authErrDeleted');
+    default:
+      return t('authErrGoogle');
+  }
 }
 
 class Auth {
-  user = $state<User | null>(null);
-  /** True until the first /me check finishes. */
+  user = $state<LibraryUser | null>(null);
+  /** True until the first /api/me check finishes. */
   loading = $state(true);
-  signingIn = $state(false);
-  error = $state<string | null>(null);
+  /** A Google sign-in code is being exchanged. */
+  exchanging = $state(false);
+  /** Why a Google sign-in didn't complete, for the sign-in screen. */
+  googleError = $state('');
 
-  // A refresh token is single-use, and the same deep link can arrive through
-  // both getCurrent() and onOpenUrl(): redeem each token once.
-  #redeemed = new Set<string>();
+  // The same deep link can arrive through getCurrent() and onOpenUrl(); a code is
+  // single-use, so redeem each only once.
+  #seen = new Set<string>();
 
   async init() {
+    setOnSessionExpired(() => {
+      this.user = null;
+    });
     await this.#listen();
-    if (!this.user) this.user = await this.#fetchMe();
+    if (!this.user) await this.refreshUser();
     this.loading = false;
   }
 
-  async #fetchMe(): Promise<User | null> {
+  async refreshUser() {
     try {
-      const res = await nons.get<RawUser>('/api/auth/me');
-      return res.ok ? mapUser(res.body) : null;
+      const res = await api.get<LibraryUser>('/api/me');
+      this.user = res.ok ? res.body : null;
     } catch {
-      return null;
+      this.user = null;
     }
   }
 
   async #listen() {
     const handle = (urls: string[] | null) => {
       for (const raw of urls ?? []) {
-        try {
-          const rt = new URL(raw).searchParams.get('rt');
-          if (rt) void this.#redeem(rt);
-        } catch {
-          /* not a URL we understand */
-        }
+        if (this.#seen.has(raw)) continue;
+        this.#seen.add(raw);
+        void this.#handleLink(raw);
       }
     };
     try {
       handle(await getCurrent());
       await onOpenUrl(handle);
     } catch (e) {
-      console.error('deep link unavailable', e);
+      console.error('deep links unavailable', e);
     }
   }
 
-  async #redeem(token: string) {
-    if (this.#redeemed.has(token)) return;
-    this.#redeemed.add(token);
-    this.signingIn = true;
+  async #handleLink(raw: string) {
+    let params: URLSearchParams;
     try {
-      const res = await nons.post<{ error?: string; user?: RawUser }>('/api/auth/mobile-session', {
-        refresh_token: token,
-      });
-      if (!res.ok) {
-        this.#redeemed.delete(token);
-        this.error = res.body?.error || 'Sign-in failed';
-        return;
+      params = new URL(raw).searchParams;
+    } catch {
+      return;
+    }
+    const failure = params.get('auth_error');
+    const code = params.get('code');
+    if (failure) {
+      this.googleError = googleError(failure);
+    } else if (code) {
+      this.exchanging = true;
+      try {
+        const res = await invoke<{ status: number }>('google_finish', { code });
+        if (res.status >= 200 && res.status < 300) {
+          this.googleError = '';
+          await this.refreshUser();
+        } else {
+          this.googleError = t('authErrGoogle');
+        }
+      } catch {
+        this.googleError = t('authErrGoogle');
+      } finally {
+        this.exchanging = false;
       }
-      this.user = (await this.#fetchMe()) ?? (res.body.user ? mapUser(res.body.user) : null);
-      this.error = null;
-    } catch {
-      this.#redeemed.delete(token);
-      this.error = 'Network error';
-    } finally {
-      this.signingIn = false;
     }
   }
 
-  async login() {
-    this.error = null;
+  /** Opens Google's consent screen in the system browser. */
+  async google() {
+    this.googleError = '';
     try {
-      const { loginUrl } = await invoke<{ loginUrl: string }>('config');
-      await openUrl(`${loginUrl}?redirect=${encodeURIComponent(REDIRECT_URI)}`);
+      await openUrl(await invoke<string>('google_start'));
     } catch {
-      this.error = "Couldn't open the sign-in page";
+      this.googleError = t('authErrGoogle');
     }
   }
+
+  // Password flows — same endpoints and payloads as the web client's authService.
+  async login(emailOrUsername: string, password: string): Promise<AuthResult> {
+    const res = await post('/api/auth/login', { email_or_username: emailOrUsername, password });
+    if (res.ok) await this.refreshUser();
+    return res;
+  }
+  signup = (email: string, password: string, name: string, surname: string) =>
+    post('/api/auth/signup', { email, password, name, surname });
+  async confirmSignup(code: string): Promise<AuthResult> {
+    const res = await post('/api/auth/signup/confirm', { code });
+    if (res.ok) await this.refreshUser();
+    return res;
+  }
+  resendConfirmation = (email: string) => post('/api/auth/signup/resend', { email });
+  forgotPassword = (email: string) => post('/api/auth/password/forgot', { email });
+  resetPassword = (code: string, password: string) => post('/api/auth/password/reset', { code, password });
 
   async logout() {
     try {
-      await nons.post('/api/auth/logout');
+      await post('/api/auth/logout');
     } finally {
       await invoke('clear_session');
       this.user = null;

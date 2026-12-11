@@ -1,5 +1,5 @@
 {
-  "name": "shelf",
+  "name": "someshelf-native",
   "version": "0.1.0",
   "description": "",
   "type": "module",
@@ -10,7 +10,10 @@
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "android:dev": "node scripts/android-dev.mjs",
+    "android:dev:local": "node scripts/android-dev.mjs --local",
+    "sync:locales": "node scripts/sync-locales.mjs"
   },
   "license": "MIT",
   "dependencies": {

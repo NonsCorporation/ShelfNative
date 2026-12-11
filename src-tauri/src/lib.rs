@@ -1,13 +1,17 @@
-//! Shelf has no account system of its own: identity belongs to nons-server (the
-//! IdP, `api.nonsapp.com`), which hands out HttpOnly `access_token` /
-//! `refresh_token` cookies. The shelf data lives in nons-library-server
-//! (`shelfapi.nonsapp.com`), which only validates the same cookie.
+//! SomeShelf's backend (api.someshelf.com) is its own identity provider: it
+//! signs HttpOnly `access_token` / `refresh_token` cookies on login.
 //!
 //! The WebView can't carry that session itself: its origin (`tauri.localhost`)
-//! is cross-site to both backends, so cookies would be third-party and CORS
-//! would block the calls. Instead every request goes through Rust, which keeps
-//! one cookie jar (persisted to the app data dir, so the user stays signed in
-//! across launches) and transparently renews an expired access token.
+//! is cross-site to the API, so the cookies would be third-party and CORS would
+//! block the calls. Instead every request goes through Rust, which keeps one
+//! cookie jar (persisted to the app data dir, so the user stays signed in across
+//! launches) and transparently renews an expired access token.
+//!
+//! Google sign-in runs in the system browser (Google refuses embedded
+//! WebViews), whose cookie jar is not ours. So it hands the app a one-time code
+//! through the `someshelf://auth` deep link, and the app redeems it together with
+//! a PKCE verifier that never left Rust (see `google_start` / `google_finish`;
+//! server side: auth_handler/native.go).
 
 use std::{
     fs,
@@ -18,26 +22,24 @@ use std::{
     },
 };
 
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use rand::RngCore;
 use reqwest::{header::HeaderValue, Client, Method, Url};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use tauri::{async_runtime::Mutex, Manager, State};
 
-// Backends. Override at build time (e.g. with a LAN address while developing
-// against local servers): SHELF_NONS_API_URL=http://192.168.1.23:8080 npm run tauri android dev
-const NONS_API_URL: &str = match option_env!("SHELF_NONS_API_URL") {
+/// The API this build talks to. Override at build time to point a dev build at
+/// a local backend (`npm run android:dev:local` does this).
+const API_URL: &str = match option_env!("SHELF_API_URL") {
     Some(v) => v,
-    None => "https://api.nonsapp.com",
+    None => "https://api.someshelf.com",
 };
-const LIBRARY_API_URL: &str = match option_env!("SHELF_LIBRARY_API_URL") {
-    Some(v) => v,
-    None => "https://shelfapi.nonsapp.com",
-};
-// nons-platform-client: the hosted sign-in / sign-up page.
-const NONS_LOGIN_URL: &str = match option_env!("SHELF_NONS_LOGIN_URL") {
-    Some(v) => v,
-    None => "https://id.nonsapp.com",
-};
+
+/// Where Google sign-in returns to (registered as an intent filter by the
+/// deep-link plugin, see tauri.conf.json). Must match nativeRedirect in the server.
+const NATIVE_REDIRECT: &str = "someshelf://auth";
 
 /// Persistent cookie jar plugged into reqwest.
 struct Jar {
@@ -103,22 +105,8 @@ struct Api {
     /// notice a fresh token already exists and just retry.
     refresh_lock: Mutex<()>,
     refreshes: AtomicU64,
-}
-
-#[derive(Deserialize, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
-enum Target {
-    Nons,
-    Library,
-}
-
-impl Target {
-    fn base(self) -> &'static str {
-        match self {
-            Target::Nons => NONS_API_URL,
-            Target::Library => LIBRARY_API_URL,
-        }
-    }
+    /// PKCE verifier of the Google sign-in in flight (single-use).
+    pkce_verifier: StdMutex<Option<String>>,
 }
 
 #[derive(Serialize)]
@@ -131,13 +119,12 @@ struct ApiResponse {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AppConfig {
-    login_url: &'static str,
+    api_url: &'static str,
 }
 
 impl Api {
-    async fn send(&self, target: Target, method: &Method, path: &str, body: &Option<Value>) -> Result<reqwest::Response, String> {
-        let url = format!("{}{}", target.base(), path);
-        let mut req = self.client.request(method.clone(), url);
+    async fn send(&self, method: &Method, path: &str, body: &Option<Value>) -> Result<reqwest::Response, String> {
+        let mut req = self.client.request(method.clone(), format!("{API_URL}{path}"));
         if let Some(b) = body {
             req = req.json(b);
         }
@@ -150,7 +137,7 @@ impl Api {
             return true; // someone else renewed the token while we waited
         }
         let ok = self
-            .send(Target::Nons, &Method::POST, "/api/auth/refresh", &None)
+            .send(&Method::POST, "/api/auth/refresh", &None)
             .await
             .map(|r| r.status().is_success())
             .unwrap_or(false);
@@ -159,32 +146,61 @@ impl Api {
         }
         ok
     }
+
+    async fn call(&self, method: &Method, path: &str, body: &Option<Value>) -> Result<ApiResponse, String> {
+        let seen = self.refreshes.load(Ordering::SeqCst);
+        let mut res = self.send(method, path, body).await?;
+        // Auth endpoints answer 401 for a wrong password: that must surface as-is,
+        // not trigger a session refresh.
+        if res.status().as_u16() == 401 && !path.starts_with("/api/auth/") && self.refresh(seen).await {
+            res = self.send(method, path, body).await?;
+        }
+        let status = res.status().as_u16();
+        let text = res.text().await.map_err(|e| e.to_string())?;
+        let body = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        Ok(ApiResponse { status, body })
+    }
 }
 
-/// Calls nons-server or nons-library-server with the shared session cookie.
+/// Calls the SomeShelf API with the session cookie.
 #[tauri::command]
-async fn api(
-    state: State<'_, Api>,
-    target: Target,
-    method: String,
-    path: String,
-    body: Option<Value>,
-) -> Result<ApiResponse, String> {
+async fn api(state: State<'_, Api>, method: String, path: String, body: Option<Value>) -> Result<ApiResponse, String> {
     if !path.starts_with("/api/") {
         return Err("invalid path".into());
     }
     let method = Method::from_bytes(method.to_uppercase().as_bytes()).map_err(|e| e.to_string())?;
+    state.call(&method, &path, &body).await
+}
 
-    let seen = state.refreshes.load(Ordering::SeqCst);
-    let mut res = state.send(target, &method, &path, &body).await?;
-    if res.status().as_u16() == 401 && path != "/api/auth/refresh" && state.refresh(seen).await {
-        res = state.send(target, &method, &path, &body).await?;
-    }
+/// Starts Google sign-in: makes a fresh PKCE pair, keeps the verifier here and
+/// returns the URL to open in the system browser.
+#[tauri::command]
+fn google_start(state: State<'_, Api>) -> String {
+    let mut raw = [0u8; 32];
+    rand::rng().fill_bytes(&mut raw);
+    let verifier = URL_SAFE_NO_PAD.encode(raw);
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    *state.pkce_verifier.lock().unwrap() = Some(verifier);
 
-    let status = res.status().as_u16();
-    let text = res.text().await.map_err(|e| e.to_string())?;
-    let body = serde_json::from_str(&text).unwrap_or(Value::String(text));
-    Ok(ApiResponse { status, body })
+    let mut url = Url::parse(&format!("{API_URL}/api/auth/google/login")).expect("API_URL is a valid URL");
+    url.query_pairs_mut()
+        .append_pair("redirect", NATIVE_REDIRECT)
+        .append_pair("code_challenge", &challenge);
+    url.into()
+}
+
+/// Redeems the one-time code from the `someshelf://auth` deep link; the
+/// response's Set-Cookie lands in this app's jar.
+#[tauri::command]
+async fn google_finish(state: State<'_, Api>, code: String) -> Result<ApiResponse, String> {
+    let verifier = state
+        .pkce_verifier
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or("no Google sign-in in progress")?;
+    let body = Some(serde_json::json!({ "code": code, "code_verifier": verifier }));
+    state.call(&Method::POST, "/api/auth/native/exchange", &body).await
 }
 
 /// Forgets the session (after the server-side logout).
@@ -195,7 +211,7 @@ fn clear_session(state: State<'_, Api>) {
 
 #[tauri::command]
 fn config() -> AppConfig {
-    AppConfig { login_url: NONS_LOGIN_URL }
+    AppConfig { api_url: API_URL }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -210,10 +226,16 @@ pub fn run() {
                 .cookie_provider(jar.clone())
                 .build()
                 .map_err(|e| e.to_string())?;
-            app.manage(Api { client, jar, refresh_lock: Mutex::new(()), refreshes: AtomicU64::new(0) });
+            app.manage(Api {
+                client,
+                jar,
+                refresh_lock: Mutex::new(()),
+                refreshes: AtomicU64::new(0),
+                pkce_verifier: StdMutex::new(None),
+            });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, clear_session, config])
+        .invoke_handler(tauri::generate_handler![api, google_start, google_finish, clear_session, config])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
