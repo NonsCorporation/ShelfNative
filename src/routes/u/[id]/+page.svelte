@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { api } from '$lib/api';
   import { auth } from '$lib/auth.svelte';
@@ -80,6 +81,14 @@
     busy = false;
   }
 
+  async function message() {
+    if (!profile || busy) return;
+    busy = true;
+    const res = await api.post<{ id: number; uuid?: string }>(`/api/chats/direct/${profile.id}`);
+    busy = false;
+    if (res.ok) await goto(`/messages/${res.body.uuid || res.body.id}`);
+  }
+
   async function toggleFollow() {
     if (!profile || busy) return;
     busy = true;
@@ -121,6 +130,7 @@
           <div class="actions">
             <button class="primary" class:on={friendship.status === 'accepted'} disabled={busy} onclick={friendAction}>{friendLabel}</button>
             <button class:on={following} disabled={busy} onclick={toggleFollow}>{following ? 'Following' : 'Follow'}</button>
+            <button disabled={busy} onclick={message}>Message</button>
           </div>
         {/if}
       </div>
