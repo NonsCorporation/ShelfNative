@@ -1,4 +1,4 @@
-package com.nons.shelf
+package com.someshelf
 
 import android.os.Bundle
 import androidx.activity.enableEdgeToEdge
