@@ -110,7 +110,19 @@ export const LOCALES = {
     "trendingNow": "Trending now",
     "popularNow": "Popular now",
     "notableNames": "Notable names",
-    "viewProfile": "View profile"
+    "viewProfile": "View profile",
+    "statFinished": "Finished",
+    "statBooks": "Books",
+    "statMovies": "Films",
+    "statAvg": "Avg. rating",
+    "statsPages": "Pages read",
+    "statsFinishedByMonth": "Finished by month",
+    "statsRatings": "Ratings breakdown",
+    "statsAverages": "Averages",
+    "statsAvgPerYear": "per year (avg)",
+    "statsAvgRatingAll": "avg rating",
+    "statsRatedShare": "of library rated",
+    "statsNoData": "Not enough data yet."
   },
   "ru": {
     "loading": "Загрузка...",
@@ -222,7 +234,19 @@ export const LOCALES = {
     "trendingNow": "Сейчас в тренде",
     "popularNow": "Сейчас популярно",
     "notableNames": "Известные имена",
-    "viewProfile": "Открыть профиль"
+    "viewProfile": "Открыть профиль",
+    "statFinished": "Завершено",
+    "statBooks": "Книги",
+    "statMovies": "Фильмы",
+    "statAvg": "Ср. оценка",
+    "statsPages": "Страниц прочитано",
+    "statsFinishedByMonth": "Завершено по месяцам",
+    "statsRatings": "Распределение оценок",
+    "statsAverages": "Средние значения",
+    "statsAvgPerYear": "в год (среднее)",
+    "statsAvgRatingAll": "средняя оценка",
+    "statsRatedShare": "оценено из библиотеки",
+    "statsNoData": "Пока недостаточно данных."
   },
   "ro": {
     "loading": "Se încarcă...",
@@ -334,7 +358,19 @@ export const LOCALES = {
     "trendingNow": "Trending acum",
     "popularNow": "Popular acum",
     "notableNames": "Nume notabile",
-    "viewProfile": "Vezi profilul"
+    "viewProfile": "Vezi profilul",
+    "statFinished": "Terminate",
+    "statBooks": "Cărți",
+    "statMovies": "Filme",
+    "statAvg": "Notă medie",
+    "statsPages": "Pagini citite",
+    "statsFinishedByMonth": "Terminate pe luni",
+    "statsRatings": "Distribuția notelor",
+    "statsAverages": "Medii",
+    "statsAvgPerYear": "pe an (medie)",
+    "statsAvgRatingAll": "notă medie",
+    "statsRatedShare": "din bibliotecă notate",
+    "statsNoData": "Nu există suficiente date încă."
   }
 } as const;
 export type Lang = keyof typeof LOCALES;

@@ -24,6 +24,7 @@
   const LINKS = $derived([
     { href: `/u/${auth.user?.username}`, label: t('viewProfile'), badge: 0 },
     { href: '/notifications', label: t('notifications'), badge: unread },
+    { href: '/statistics', label: t('statistics'), badge: 0 },
     { href: '/lists', label: t('lists'), badge: 0 },
     { href: '/friends', label: 'Friends', badge: 0 },
     { href: '/messages', label: 'Messages', badge: chatUnread },

@@ -34,6 +34,8 @@ const KEYS = [
   'status', 'edit', 'save', 'delete', 'share', 'loadMore',
   'searchPlaceholder', 'globalSearch', 'searchPrompt', 'searchingExternal', 'searchLoadMore',
   'trendingNow', 'popularNow', 'notableNames', 'viewProfile',
+  'statFinished', 'statBooks', 'statMovies', 'statAvg', 'statsPages', 'statsFinishedByMonth',
+  'statsRatings', 'statsAverages', 'statsAvgPerYear', 'statsAvgRatingAll', 'statsRatedShare', 'statsNoData',
 ];
 
 // `  key: 'value',` — one entry per line, single/double/backtick quoted.
