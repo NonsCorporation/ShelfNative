@@ -110,7 +110,8 @@
       items = [...items];
       void api.put(`/api/notifications/${n.id}/read`);
     }
-    if (n.post?.media_uuid) await goto(`/m/${n.post.media_uuid}`);
+    if (n.post_id) await goto(`/post/${n.post?.uuid || n.post_id}`);
+    else if (n.post?.media_uuid) await goto(`/m/${n.post.media_uuid}`);
     else if (n.actor?.username) await goto(`/u/${n.actor.username}`);
   }
 
