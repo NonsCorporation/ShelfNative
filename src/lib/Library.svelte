@@ -13,8 +13,11 @@
     type ShelfStatus,
   } from '$lib/media';
 
-  // The signed-in user's library, filtered/sorted/paginated server-side by
-  // GET /api/shelf exactly like the web client's Library screen.
+  // A library, filtered/sorted/paginated server-side by GET /api/shelf exactly
+  // like the web client's Library screen: the signed-in user's own, or — with
+  // `userId` — another member's public shelf (GET /api/users/:id/shelf), shown
+  // inside their profile.
+  let { userId }: { userId?: number } = $props();
   const PAGE_SIZE = 24;
 
   type Sort = 'activity' | 'added' | 'rating' | 'title' | 'year' | 'finished';
@@ -59,7 +62,8 @@
     if (status !== 'all') params.set('status', status);
     if (type !== 'all') params.set('type', type);
     if (q) params.set('q', q);
-    const res = await api.get<{ items?: ShelfItem[]; total?: number }>(`/api/shelf?${params}`);
+    const base = userId ? `/api/users/${userId}/shelf` : '/api/shelf';
+    const res = await api.get<{ items?: ShelfItem[]; total?: number }>(`${base}?${params}`);
     if (!res.ok) return null;
     return { items: res.body.items ?? [], total: res.body.total ?? 0 };
   }
@@ -120,14 +124,16 @@
     v === 'all' ? t('all') : v === 'book' ? t('books') : v === 'movie' ? t('movies') : t('seriesPlural');
 </script>
 
-<div class="page">
+<div class="page" style:--own={userId ? 0 : 1} style:--pos={userId ? 'static' : 'sticky'}>
   <header>
-    <div class="top">
-      <div>
-        <h1>{t('library')}</h1>
-        <p class="sub">{t('librarySubtitle')}</p>
+    {#if !userId}
+      <div class="top">
+        <div>
+          <h1>{t('library')}</h1>
+          <p class="sub">{t('librarySubtitle')}</p>
+        </div>
       </div>
-    </div>
+    {/if}
 
     <input class="search" type="search" bind:value={query} placeholder={t('searchLibrary')} enterkeyhint="search" />
 
@@ -191,10 +197,10 @@
     padding-bottom: calc(var(--safe-bottom) + 16px);
   }
   header {
-    position: sticky;
+    position: var(--pos, sticky);
     top: 0;
     z-index: 1;
-    padding: calc(var(--safe-top) + 12px) 16px 8px;
+    padding: calc(var(--safe-top) * var(--own, 1) + 12px) 16px 8px;
     background: var(--bg);
   }
   .top {

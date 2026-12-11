@@ -1,24 +1,42 @@
 <script lang="ts">
+  import { api } from '$lib/api';
   import { auth } from '$lib/auth.svelte';
   import { t } from '$lib/i18n.svelte';
+  import Avatar from '$lib/Avatar.svelte';
 
   let confirming = $state(false);
+  let unread = $state(0);
+
+  $effect(() => {
+    void api.get<{ count?: number }>('/api/notifications/unread-count').then((r) => {
+      if (r.ok) unread = r.body.count ?? 0;
+    });
+  });
+
+  // Sections of the app beyond the four tabs (the web client's menu).
+  const LINKS = $derived([
+    { href: `/u/${auth.user?.username}`, label: t('viewProfile') },
+    { href: '/notifications', label: t('notifications'), badge: unread },
+  ]);
   const name = $derived(auth.user?.name || auth.user?.username || '');
-  const initial = $derived((name || '?').charAt(0).toUpperCase());
 </script>
 
 <div class="page">
   <header>
-    <div class="avatar">
-      {#if auth.user?.avatar_url}
-        <img src={auth.user.avatar_url} alt="" />
-      {:else}
-        {initial}
-      {/if}
-    </div>
+    <Avatar url={auth.user?.avatar_url} {name} size={88} />
     <h1>{name}</h1>
     {#if auth.user?.username}<p class="handle">@{auth.user.username}</p>{/if}
   </header>
+
+  <nav>
+    {#each LINKS as l (l.href)}
+      <a href={l.href}>
+        <span>{l.label}</span>
+        {#if l.badge}<b>{l.badge}</b>{/if}
+        <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </a>
+    {/each}
+  </nav>
 
   <section>
     {#if confirming}
@@ -41,22 +59,41 @@
     align-items: center;
     padding: calc(var(--safe-top) + 32px) 16px 16px;
   }
-  .avatar {
-    width: 88px;
-    height: 88px;
+  nav {
+    margin: 8px 16px 0;
+    border: 1px solid var(--border-subtle);
+    border-radius: 14px;
+    background: var(--surface);
     overflow: hidden;
-    display: grid;
-    place-items: center;
-    border: 1px solid var(--border);
-    border-radius: 50%;
-    background: var(--container-2);
-    font-size: 2rem;
-    font-weight: 600;
   }
-  .avatar img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
+  nav a {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    color: inherit;
+    text-decoration: none;
+    font-size: 0.95rem;
+  }
+  nav a:last-child {
+    border-bottom: 0;
+  }
+  nav span {
+    flex: 1;
+  }
+  nav b {
+    min-width: 22px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--primary);
+    text-align: center;
+    font-size: 0.72rem;
+  }
+  nav svg {
+    width: 18px;
+    height: 18px;
+    color: var(--text-muted);
   }
   h1 {
     margin: 12px 0 0;
