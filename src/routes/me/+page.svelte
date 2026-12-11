@@ -15,8 +15,9 @@
 
   // Sections of the app beyond the four tabs (the web client's menu).
   const LINKS = $derived([
-    { href: `/u/${auth.user?.username}`, label: t('viewProfile') },
+    { href: `/u/${auth.user?.username}`, label: t('viewProfile'), badge: 0 },
     { href: '/notifications', label: t('notifications'), badge: unread },
+    { href: '/lists', label: t('lists'), badge: 0 },
   ]);
   const name = $derived(auth.user?.name || auth.user?.username || '');
 </script>
