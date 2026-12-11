@@ -28,6 +28,12 @@ const KEYS = [
   'authResetTitle', 'authResetText', 'authResetDone',
   'authNoAccount', 'authHaveAccount', 'authBack',
   'authErrGoogle', 'authErrGoogleUnverified', 'authErrBanned', 'authErrDeleted',
+  'home', 'discover', 'statistics', 'profile', 'people', 'notifications', 'lists',
+  'addToShelf', 'inLibrary', 'rating', 'favorites', 'description', 'noDescription',
+  'removeFromShelf', 'episodes', 'season', 'genre', 'pages', 'cast', 'director', 'author', 'year',
+  'status', 'edit', 'save', 'delete', 'share', 'loadMore',
+  'searchPlaceholder', 'globalSearch', 'searchPrompt', 'searchingExternal', 'searchLoadMore',
+  'trendingNow', 'popularNow', 'notableNames', 'viewProfile',
 ];
 
 // `  key: 'value',` — one entry per line, single/double/backtick quoted.

@@ -1,9 +1,9 @@
 <script lang="ts">
   import { api } from '$lib/api';
-  import { auth } from '$lib/auth.svelte';
-  import { t } from '$lib/i18n.svelte';
+    import { t } from '$lib/i18n.svelte';
   import {
     creatorLine,
+    mediaHref,
     shelfTabLabel,
     statusLabel,
     STATUS_COLOR,
@@ -39,8 +39,6 @@
   let loadingMore = $state(false);
   let error = $state(false);
   let sentinel = $state<HTMLElement>();
-  let menuOpen = $state(false);
-  let confirmingLogout = $state(false);
 
   // Bumped on every refetch so a slow response for outdated filters is dropped.
   let generation = 0;
@@ -118,8 +116,6 @@
 
   const cover = (it: ShelfItem) => it.edition?.cover_url || it.media.cover_url;
   const title = (it: ShelfItem) => it.edition?.title || it.media.title;
-  const displayName = $derived(auth.user?.name || auth.user?.username || '');
-  const initial = $derived((displayName || '?').charAt(0).toUpperCase());
   const typeLabel = (v: MediaType | 'all') =>
     v === 'all' ? t('all') : v === 'book' ? t('books') : v === 'movie' ? t('movies') : t('seriesPlural');
 </script>
@@ -131,13 +127,6 @@
         <h1>{t('library')}</h1>
         <p class="sub">{t('librarySubtitle')}</p>
       </div>
-      <button class="avatar" onclick={() => (menuOpen = true)} aria-label={displayName}>
-        {#if auth.user?.avatar_url}
-          <img src={auth.user.avatar_url} alt="" />
-        {:else}
-          {initial}
-        {/if}
-      </button>
     </div>
 
     <input class="search" type="search" bind:value={query} placeholder={t('searchLibrary')} enterkeyhint="search" />
@@ -178,6 +167,7 @@
     <ul class="grid">
       {#each items as it (it.media_id)}
         <li>
+          <a href={mediaHref(it.media)}>
           <div class="cover">
             {#if cover(it)}
               <img src={cover(it)} alt="" loading="lazy" />
@@ -188,32 +178,13 @@
           </div>
           <p class="t">{title(it)}</p>
           <p class="s">{creatorLine(it.media)}</p>
+          </a>
         </li>
       {/each}
     </ul>
     <div bind:this={sentinel} class="sentinel">{loadingMore ? t('loading') : ''}</div>
   {/if}
 </div>
-
-{#if menuOpen}
-  <div class="overlay" role="presentation" onclick={() => { menuOpen = false; confirmingLogout = false; }}>
-    <div class="sheet" role="dialog" aria-modal="true" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
-      <p class="who">{displayName}</p>
-      {#if auth.user?.username}<p class="handle">@{auth.user.username}</p>{/if}
-
-      {#if confirmingLogout}
-        <p class="confirm-title">{t('logoutConfirmTitle')}</p>
-        <p class="confirm-text">{t('logoutConfirmText')}</p>
-        <div class="actions">
-          <button onclick={() => (confirmingLogout = false)}>{t('cancel')}</button>
-          <button class="danger" onclick={() => auth.logout()}>{t('logout')}</button>
-        </div>
-      {:else}
-        <button class="danger wide" onclick={() => (confirmingLogout = true)}>{t('logout')}</button>
-      {/if}
-    </div>
-  </div>
-{/if}
 
 <style>
   .page {
@@ -241,23 +212,6 @@
     margin: 2px 0 0;
     font-size: 0.8rem;
     color: var(--text-muted);
-  }
-  .avatar {
-    flex: none;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    overflow: hidden;
-    border: 1px solid var(--border);
-    border-radius: 50%;
-    background: var(--container-2);
-    font-weight: 600;
-  }
-  .avatar img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
   }
   .search {
     width: 100%;
@@ -426,58 +380,9 @@
     color: var(--text-muted);
     font-size: 0.8rem;
   }
-  .overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 10;
-    display: flex;
-    align-items: flex-end;
-    background: var(--overlay);
-  }
-  .sheet {
-    width: 100%;
-    padding: 20px 20px calc(var(--safe-bottom) + 20px);
-    border-radius: 20px 20px 0 0;
-    border-top: 1px solid var(--border);
-    background: var(--container);
-  }
-  .who {
-    margin: 0;
-    font-size: 1.05rem;
-    font-weight: 600;
-  }
-  .handle {
-    margin: 2px 0 16px;
-    font-size: 0.8rem;
-    color: var(--text-muted);
-  }
-  .confirm-title {
-    margin: 0;
-    font-weight: 600;
-  }
-  .confirm-text {
-    margin: 4px 0 16px;
-    font-size: 0.85rem;
-    color: var(--text-muted);
-  }
-  .actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-  }
-  .sheet button {
-    padding: 11px 16px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    background: var(--surface);
-    font-weight: 500;
-  }
-  .sheet .danger {
-    border-color: transparent;
-    background: color-mix(in srgb, var(--danger) 18%, transparent);
-    color: var(--danger);
-  }
-  .sheet .wide {
-    width: 100%;
+  a {
+    display: block;
+    color: inherit;
+    text-decoration: none;
   }
 </style>

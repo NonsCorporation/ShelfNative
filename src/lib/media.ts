@@ -51,7 +51,15 @@ export interface Media {
   director?: string;
   year?: number;
   cover_url?: string;
+  description?: string;
+  genres?: { id: number; name: string; slug: string }[];
+  maker_uuid?: string;
+  pages?: number;
+  duration_min?: number;
 }
+
+/** Where a title lives in the app (the server resolves a uuid or a numeric id). */
+export const mediaHref = (m: { id: number; uuid?: string }) => `/m/${m.uuid || m.id}`;
 
 /** A shelf entry may pin a specific edition whose cover/title replace the work's. */
 export interface ShelfItem {
