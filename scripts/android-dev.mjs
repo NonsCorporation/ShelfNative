@@ -45,6 +45,34 @@ function killTree(child) {
   else child.kill('SIGTERM');
 }
 
+// `tauri android dev` returns once the app is launched, leaving the Vite dev
+// server it started running on its own. These find that server (and one left
+// over from an earlier run) by port, only touching processes that belong to this
+// project, so it can be stopped with the rest instead of squatting on :1420.
+function projectPortOwners(ports) {
+  if (!isWindows) return [];
+  const out = spawnSync('netstat', ['-ano', '-p', 'tcp'], { encoding: 'utf8' }).stdout ?? '';
+  const pids = new Set();
+  for (const line of out.split(/\r?\n/)) {
+    const m = line.match(/^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)/);
+    if (m && ports.includes(Number(m[1]))) pids.add(m[2]);
+  }
+  return [...pids].filter((pid) => {
+    const ps = spawnSync(
+      'powershell',
+      ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`],
+      { encoding: 'utf8' },
+    );
+    return (ps.stdout ?? '').toLowerCase().includes(root.toLowerCase());
+  });
+}
+
+function killDevServers() {
+  for (const pid of projectPortOwners([1420, 1421])) {
+    spawnSync('taskkill', ['/PID', pid, '/T', '/F'], { stdio: 'ignore' });
+  }
+}
+
 const adb = spawnSync('adb', ['devices'], { encoding: 'utf8' });
 if (adb.error || !/\tdevice\b/.test(adb.stdout)) {
   console.error('No Android device found. Connect the phone with USB debugging enabled (adb devices).');
@@ -52,7 +80,10 @@ if (adb.error || !/\tdevice\b/.test(adb.stdout)) {
 }
 
 const children = [];
-const cleanup = () => children.forEach(killTree);
+const cleanup = () => {
+  children.forEach(killTree);
+  killDevServers();
+};
 process.on('exit', cleanup);
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(130));
 
@@ -82,6 +113,7 @@ if (local) {
   }
 }
 
+killDevServers(); // a Vite left over from an earlier run would hold the port
 for (const p of ports) spawnSync('adb', ['reverse', `tcp:${p}`, `tcp:${p}`], { stdio: 'inherit' });
 log(`API: ${env.SHELF_API_URL ?? 'https://api.someshelf.com (production)'}`);
 
@@ -93,4 +125,8 @@ const tauri = spawn('npx', ['tauri', 'android', 'dev', '--no-watch', '--host', '
   shell: isWindows,
 });
 children.push(tauri);
-tauri.once('exit', (code) => process.exit(code ?? 0));
+tauri.once('exit', (code) => {
+  if (code) process.exit(code); // the build or launch failed
+  log(`The app is running on the phone. Keep this window open: it holds the dev server${local ? ' and the backend' : ''}. Ctrl+C stops them.`);
+  setInterval(() => {}, 1 << 30);
+});
