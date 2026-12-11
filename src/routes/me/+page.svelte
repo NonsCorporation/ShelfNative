@@ -6,10 +6,17 @@
 
   let confirming = $state(false);
   let unread = $state(0);
+  let chatUnread = $state(0);
 
   $effect(() => {
     void api.get<{ count?: number }>('/api/notifications/unread-count').then((r) => {
       if (r.ok) unread = r.body.count ?? 0;
+    });
+  });
+
+  $effect(() => {
+    void api.get<{ count?: number }>('/api/chat-unread').then((r) => {
+      if (r.ok) chatUnread = r.body.count ?? 0;
     });
   });
 
@@ -19,6 +26,7 @@
     { href: '/notifications', label: t('notifications'), badge: unread },
     { href: '/lists', label: t('lists'), badge: 0 },
     { href: '/friends', label: 'Friends', badge: 0 },
+    { href: '/messages', label: 'Messages', badge: chatUnread },
   ]);
   const name = $derived(auth.user?.name || auth.user?.username || '');
 </script>
