@@ -2,11 +2,13 @@
   // A round user avatar: their photo, else the first letter of their name.
   let { url, name = '', size = 40 }: { url?: string; name?: string; size?: number } = $props();
   const initial = $derived((name || '?').trim().charAt(0).toUpperCase());
+  // Older avatars are stored as paths on the SomeShelf platform host (/img/avatars/…).
+  const src = $derived(url?.startsWith('/') ? `https://nonsapp.com${url}` : url);
 </script>
 
 <span class="avatar" style:width="{size}px" style:height="{size}px" style:font-size="{size * 0.42}px">
-  {#if url}
-    <img src={url} alt="" loading="lazy" />
+  {#if src}
+    <img src={src} alt="" loading="lazy" />
   {:else}
     {initial}
   {/if}

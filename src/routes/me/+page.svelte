@@ -18,6 +18,7 @@
     { href: `/u/${auth.user?.username}`, label: t('viewProfile'), badge: 0 },
     { href: '/notifications', label: t('notifications'), badge: unread },
     { href: '/lists', label: t('lists'), badge: 0 },
+    { href: '/friends', label: 'Friends', badge: 0 },
   ]);
   const name = $derived(auth.user?.name || auth.user?.username || '');
 </script>
