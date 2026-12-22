@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { i18n, t } from '@/state/i18n.svelte'
   import { app, failed, toast } from '@/state/app.svelte'
   import { auth, signedIn } from '@/state/auth.svelte'
@@ -41,7 +42,7 @@
   import StatusButton from '@/components/media/StatusButton.svelte'
 
   // A book, a film or a series: what it is, what you did with it, what others say.
-  let { id }: { id: string } = $props()
+  let { id, editing = false }: { id: string; editing?: boolean } = $props()
   const at = ownPage()
 
   type Other = { language: string; title: string; overview: string }
@@ -62,7 +63,7 @@
   let wholeText = $state(false)
   let writing = $state(false)
   let review = $state('')
-  let open = $state<'share' | 'edit' | null>(null)
+  let open = $state<'share' | 'edit' | null>(untrack(() => editing) ? 'edit' : null)
   let episode = $state(at.get('episode'))
 
   const book = $derived(item?.type === 'book')

@@ -27,6 +27,16 @@ export const routes: Route[] = [
   { at: '/messages', needs: 'messages', fill: true, load: () => import('@/screens/Messages.svelte') },
   { at: '/messages/invite/:token', load: () => import('@/screens/Invite.svelte') },
   { at: '/notifications', needs: 'notifications', load: () => import('@/screens/Notifications.svelte') },
+  ...['/librarians', '/librarians/:tab'].map((at) => ({ at, needs: 'profile' as const, load: () => import('@/screens/Librarians.svelte') })),
+  { at: '/librarian/edit/:id', needs: 'profile', load: () => import('@/screens/Media.svelte'), props: { editing: true } },
+  { at: '/suggestions', load: () => import('@/screens/Suggestions.svelte') },
+  { at: '/official', load: () => import('@/screens/Official.svelte') },
+  { at: '/horizon', load: () => import('@/screens/Horizon.svelte') },
+  { at: '/admin', needs: 'profile', load: () => import('@/screens/Admin.svelte') },
+  { at: '/about', load: () => import('@/screens/About.svelte') },
+  { at: '/legal', load: () => import('@/screens/Legal.svelte') },
+  ...(['terms', 'privacy'] as const).map((doc) => ({ at: `/legal/${doc}`, load: () => import('@/screens/Legal.svelte'), props: { doc } })),
+  { at: '/welcome', needs: 'profile', load: () => import('@/screens/WelcomeProfile.svelte') },
   { at: '/friends', needs: 'profile', load: () => import('@/screens/Friends.svelte') },
 ]
 

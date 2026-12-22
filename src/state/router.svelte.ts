@@ -6,6 +6,8 @@ type Stop = { id: number; path: string; search: string; scroll: number }
 
 let next = 1
 const at = (to: string): Stop => {
+  // The web version sends a bare /bingo there as well.
+  if (/^\/bingo\/?$/.test(to)) to = '/discover?tab=bingo'
   const [path, search = ''] = to.split('#')[0].split('?')
   return { id: next++, path: path.replace(/(.)\/+$/, '$1') || '/', search, scroll: 0 }
 }
