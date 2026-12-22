@@ -80,6 +80,9 @@
   })
   const blocked = $derived(!!shown?.needs && !auth.user)
 
+  // An open chat has a phone's whole screen.
+  const whole = $derived(phone && !!auth.user && router.path === '/messages' && router.params.has('chat'))
+
   const TABS = ['/', '/library', '/discover', '/challenges', '/stats', '/messages', '/notifications']
   function keydown(e: KeyboardEvent) {
     const mod = isMac ? e.metaKey : e.ctrlKey
@@ -106,11 +109,11 @@
 <div class="app" class:phone>
   {#if !phone}<Nav />{/if}
   <div class="main">
-    <Top bind:this={top} {phone} />
+    {#if !whole}<Top bind:this={top} {phone} />{/if}
     {#if !app.online}
       <div class="offline small" role="status"><Icon name="cloudOff" size={16} />{app.waiting ? t('offlineWaiting', { n: app.waiting }) : t('offline')}</div>
     {/if}
-    <main id="screen">
+    <main id="screen" class:fill={shown?.fill && !blocked}>
       {#if auth.loading}
         <!-- Who it is decides what every screen shows. -->
       {:else if missing}
@@ -123,7 +126,7 @@
         {#key shown.id}<shown.Screen {...shown.props} />{/key}
       {/if}
     </main>
-    {#if phone}<Nav bottom />{/if}
+    {#if phone && !whole}<Nav bottom />{/if}
   </div>
 </div>
 
@@ -141,6 +144,7 @@
   .main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
   main { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0.6rem 1.8rem 3rem; container: screen / inline-size; overscroll-behavior: contain; }
   .phone main { padding: 0.4rem 1rem 2rem; }
+  .app main.fill { padding: 0; overflow: hidden; }
   .offline { display: flex; align-items: center; justify-content: center; gap: 0.5rem; padding: 0.35rem 1rem; color: var(--muted); background: var(--fill); }
   .toast { position: fixed; left: 50%; bottom: calc(26px + env(safe-area-inset-bottom)); translate: -50% 0; z-index: 200; max-width: min(90vw, 460px); padding: 0.6rem 1.15rem; border-radius: 999px; color: var(--bg); background: var(--fg); box-shadow: 0 10px 30px rgb(0 0 0 / 0.28); font-weight: 520; }
   .phone + .toast, .app.phone ~ .toast { bottom: calc(84px + env(safe-area-inset-bottom)); }

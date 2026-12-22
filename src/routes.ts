@@ -3,7 +3,7 @@ import { match } from '@/state/router.svelte'
 import type { LoginReason } from '@/state/app.svelte'
 
 // Which screen shows at which address. The addresses are the web version's.
-type Route = { at: string; load: () => Promise<{ default: Component<any> }>; /** Needs an account; without one, this is why it asks. */ needs?: LoginReason; props?: Record<string, unknown> }
+type Route = { at: string; load: () => Promise<{ default: Component<any> }>; /** Needs an account; without one, this is why it asks. */ needs?: LoginReason; /** It fills the window and scrolls inside. */ fill?: boolean; props?: Record<string, unknown> }
 
 export const routes: Route[] = [
   { at: '/', load: () => import('@/screens/Feed.svelte') },
@@ -23,18 +23,21 @@ export const routes: Route[] = [
   { at: '/u/:id', load: () => import('@/screens/Profile.svelte') },
   { at: '/u/:id/edit', needs: 'profile', load: () => import('@/screens/Settings.svelte'), props: { start: 'profile' } },
   { at: '/settings', load: () => import('@/screens/Settings.svelte') },
+  { at: '/messages', needs: 'messages', fill: true, load: () => import('@/screens/Messages.svelte') },
+  { at: '/messages/invite/:token', load: () => import('@/screens/Invite.svelte') },
+  { at: '/notifications', needs: 'notifications', load: () => import('@/screens/Notifications.svelte') },
   { at: '/friends', needs: 'profile', load: () => import('@/screens/Friends.svelte') },
 ]
 
 const loaded = new Map<string, Component<any>>()
-export type Shown = { key: string; needs?: LoginReason; Screen: Component<any>; props: Record<string, unknown> }
+export type Shown = { key: string; fill?: boolean; needs?: LoginReason; Screen: Component<any>; props: Record<string, unknown> }
 
 export async function find(path: string): Promise<Shown | null> {
   for (const r of routes) {
     const params = match(r.at, path)
     if (!params) continue
     if (!loaded.has(r.at)) loaded.set(r.at, (await r.load()).default)
-    return { key: r.at, needs: r.needs, Screen: loaded.get(r.at)!, props: { ...r.props, ...params } }
+    return { key: r.at, needs: r.needs, fill: r.fill, Screen: loaded.get(r.at)!, props: { ...r.props, ...params } }
   }
   return null
 }

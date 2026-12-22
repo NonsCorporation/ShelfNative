@@ -49,7 +49,8 @@ async function markRead(id: number) {
 
 /** Put a message in its thread, or bring the one there up to date. One's own is matched to the bubble shown while it was being sent. */
 function put(msg: ChatMessage) {
-  const thread = (chat.threads[msg.chat_id] ??= empty())
+  if (!chat.threads[msg.chat_id]) chat.threads[msg.chat_id] = empty()
+  const thread = chat.threads[msg.chat_id]
   const list = thread.messages
   let i = list.findIndex((m) => m.id === msg.id)
   if (i < 0 && msg.client_id) i = list.findIndex((m) => m.pending && m.client_id === msg.client_id)
@@ -146,9 +147,8 @@ export function showing(id: number | null) {
 }
 
 export async function openThread(id: number) {
-  const thread = (chat.threads[id] ??= empty())
-  // `thread` above is the plain object: read it back through the state.
-  const th = chat.threads[id] ?? thread
+  if (!chat.threads[id]) chat.threads[id] = empty()
+  const th = chat.threads[id]
   th.loading = th.messages.length === 0
   th.error = null
   const r = await chatApi.messages(id)
