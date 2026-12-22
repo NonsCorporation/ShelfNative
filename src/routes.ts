@@ -20,6 +20,10 @@ export const routes: Route[] = [
   { at: '/library', needs: 'library', load: () => import('@/screens/Library.svelte') },
   ...['/b/:id', '/m/:id', '/shelf/:id'].map((at) => ({ at, load: () => import('@/screens/Media.svelte') })),
   { at: '/u/:id/library', needs: 'profile', load: () => import('@/screens/Library.svelte') },
+  { at: '/u/:id', load: () => import('@/screens/Profile.svelte') },
+  { at: '/u/:id/edit', needs: 'profile', load: () => import('@/screens/Settings.svelte'), props: { start: 'profile' } },
+  { at: '/settings', load: () => import('@/screens/Settings.svelte') },
+  { at: '/friends', needs: 'profile', load: () => import('@/screens/Friends.svelte') },
 ]
 
 const loaded = new Map<string, Component<any>>()
