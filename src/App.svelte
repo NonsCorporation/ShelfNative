@@ -83,7 +83,7 @@
   // An open chat has a phone's whole screen.
   const whole = $derived(phone && !!auth.user && router.path === '/messages' && router.params.has('chat'))
 
-  const TABS = ['/', '/library', '/discover', '/challenges', '/stats', '/messages', '/notifications']
+  const TABS = ['/', '/library', '/discover', '/challenges', '/statistics', '/messages', '/notifications']
   function keydown(e: KeyboardEvent) {
     const mod = isMac ? e.metaKey : e.ctrlKey
     const typing = (e.target as Element).closest?.('input, textarea, [contenteditable="true"]')

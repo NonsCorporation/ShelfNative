@@ -22,6 +22,7 @@ export const routes: Route[] = [
   { at: '/u/:id/library', needs: 'profile', load: () => import('@/screens/Library.svelte') },
   { at: '/u/:id', load: () => import('@/screens/Profile.svelte') },
   { at: '/u/:id/edit', needs: 'profile', load: () => import('@/screens/Settings.svelte'), props: { start: 'profile' } },
+  { at: '/statistics', needs: 'statistics', load: () => import('@/screens/Statistics.svelte') },
   { at: '/settings', load: () => import('@/screens/Settings.svelte') },
   { at: '/messages', needs: 'messages', fill: true, load: () => import('@/screens/Messages.svelte') },
   { at: '/messages/invite/:token', load: () => import('@/screens/Invite.svelte') },

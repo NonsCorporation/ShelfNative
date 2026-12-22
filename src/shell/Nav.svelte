@@ -21,9 +21,9 @@
   const places = $derived<Place[]>([
     { to: '/', label: t('home'), icon: 'home', also: ['/post'] },
     { to: '/library', label: t('library'), icon: 'library', also: ['/lists', '/list'] },
-    { to: '/discover', label: t('discover'), icon: 'compass', also: ['/b', '/m', '/p', '/series', '/franchise', '/calendar', '/search'] },
+    { to: '/discover', label: t('discover'), icon: 'compass', also: ['/b', '/m', '/p', '/series', '/franchise', '/search'] },
     { to: '/challenges', label: t('challenges'), icon: 'trophy', also: ['/challenge', '/bingo'] },
-    { to: '/stats', label: t('statistics'), icon: 'stats' },
+    { to: '/statistics', label: t('statistics'), icon: 'stats' },
   ])
   const more = $derived<Place[]>([
     { to: '/messages', label: t('chatTitle'), icon: 'chat', count: chat.unread, also: ['/chat'] },
@@ -43,7 +43,7 @@
     {#if bottom}
       {#each more.slice(2) as p (p.to)}<button onclick={() => navigate(p.to)}><Icon name={p.icon} />{p.label}</button>{/each}
       <button onclick={() => navigate('/challenges')}><Icon name="trophy" />{t('challenges')}</button>
-      <button onclick={() => navigate('/stats')}><Icon name="stats" />{t('statistics')}</button>
+      <button onclick={() => navigate('/statistics')}><Icon name="stats" />{t('statistics')}</button>
     {/if}
     <button onclick={() => navigate('/suggestions')}><Icon name="bulb" />{t('siteSuggestionsTitle')}</button>
     <button onclick={() => navigate('/about')}><Icon name="info" />{t('about')}</button>
@@ -60,7 +60,7 @@
 
 {#if bottom}
   <nav class="bottom">
-    {#each places.filter((p) => p.to !== '/challenges' && p.to !== '/stats') as p (p.to)}
+    {#each places.filter((p) => p.to !== '/challenges' && p.to !== '/statistics') as p (p.to)}
       <button class:on={here(p)} aria-current={here(p) ? 'page' : undefined} onclick={() => navigate(p.to)}><Icon name={p.icon} size={23} filled={false} /><span>{p.label}</span></button>
     {/each}
     <button class:on={router.path.startsWith('/messages')} onclick={() => navigate('/messages')}>
