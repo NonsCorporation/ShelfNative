@@ -30,9 +30,9 @@
     <div class="row wrap"><h3>{i.title}</h3>{#if i.status !== 'open'}<span class="tag" style:color={st.color}><Icon name={st.icon} size={13} />{t(st.label)}</span>{/if}</div>
     {#if i.body}<p class="small">{i.body}</p>{/if}
     {#if i.reply}<div class="reply"><span class="label">{t('ideaTeamReply')}</span><p class="small">{i.reply}</p></div>{/if}
-    <div class="row muted tiny foot">
+    <div class="row wrap muted tiny foot">
       <a class="row by quiet" href={userPath(i.author.username ?? String(i.author.id))}><Avatar id={i.author.id} url={i.author.avatar_url} {name} size={18} /><span class="cut">{name}</span></a>
-      <span class="grow">{new Date(i.created_at * 1000).toLocaleDateString(i18n.language, { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+      <span class="date">{new Date(i.created_at * 1000).toLocaleDateString(i18n.language, { dateStyle: 'short' })}</span>
       {#if moderate}<button class="btn small ghost" aria-expanded={answering} onclick={answer}>{t('ideaRespond')}</button>{/if}
       {#if moderate || (i.mine && i.status === 'open')}<IconButton icon="trash" size={16} label={t('delete')} onclick={ondelete} />{/if}
     </div>
@@ -53,5 +53,6 @@
   p { white-space: pre-wrap; overflow-wrap: anywhere; }
   .reply { padding: 0.6rem 0.8rem; border-radius: 12px; background: var(--fill); }
   .foot { min-height: 30px; }
+  .date { flex: 1 0 auto; }
   .by { gap: 0.4rem; min-width: 0; }
 </style>

@@ -232,6 +232,8 @@
   .top { gap: 1rem; }
   .bubble { min-width: 0; flex-shrink: 1; }
   .bar-row { border-bottom: 1px solid var(--line); }
+  .bar-row > .row { flex-shrink: 0; }
+  .bar-row :global(.line) { border-color: transparent; }
   .faces > a { margin-left: -9px; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg); }
   .faces { gap: 0; margin-right: 0.4rem; }
   .day { padding-top: 1.1rem; }
