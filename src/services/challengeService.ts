@@ -1,181 +1,128 @@
-import { libraryFetch } from '@/lib/api';
-import { MediaType } from '@/lib/media';
+import { authedFetch } from '../lib/api'
+import type { Challenge, ChallengeCondition } from '../types'
 
 // Client for nons-library-server's challenge module: community reading/
-// watching goals any signed-in user can join, with live per-participant
-// progress. Port of nons-library's src/services/challengeService.ts, pared
-// down to what the feed's "Reading challenge" widget needs — no create/edit/
-// delete (there's no challenge-authoring screen on native), no per-user
-// listing (that's the profile page's job on web, not built here).
+// watching goals ("read 60 books in 2026", "watch all Wes Anderson films")
+// any signed-in user can join, with live per-participant progress.
 
-export type ChallengePeriod = '' | 'yearly' | 'monthly';
-
-/** A challenge's scope condition (genre/person/tag/year/list) — server-
- *  resolved `label` for list/person conditions. Port of nons-library's
- *  types.ts ChallengeCondition. */
-export type ChallengeCondition = {
-  field: 'genre' | 'person_uuid' | 'tag_id' | 'year' | 'list_id';
-  op: 'eq' | 'gte' | 'lte' | 'contains';
-  value: string;
-  label?: string;
-  href?: string;
-};
-
-/** A participant preview entry, up to 12 per challenge — powers the avatar
- *  stack. Server-filled on read. */
-export type ChallengeParticipantPreview = {
-  id: number;
-  name: string;
-  avatar_url?: string;
-};
-
-export type Challenge = {
-  id: number;
-  uuid: string;
-  title: string;
-  description: string;
-  created_by: number;
-  creator_name?: string;
-  media_type: '' | MediaType;
-  /** What counts toward the goal — 'finished' for the reading challenge. */
-  metric: 'finished' | 'added' | 'rated';
-  private: boolean;
-  official: boolean;
-  period: ChallengePeriod;
-  target_count: number | null;
-  start_date: number;
-  end_date: number;
-  conditions: ChallengeCondition[];
-  created_at: number;
-  participants: number;
-  participant_preview: ChallengeParticipantPreview[];
-  joined: boolean;
-  /** Only present when `joined`. */
-  progress?: number;
-  target?: number;
-  completed_at?: number;
-};
-
-/** Shape the create/edit form produces — mirrors nons-library's
- *  CreateChallengeInput (camelCase; mapped to the snake_case wire body in
- *  createChallenge/updateChallenge). */
-export type CreateChallengeInput = {
-  title: string;
-  description?: string;
-  mediaType: '' | MediaType;
-  private: boolean;
-  /** null ⇒ "complete everything matching" (no fixed number). */
-  targetCount: number | null;
-  startDate: number;
-  endDate: number;
-  conditions: ChallengeCondition[];
-};
+async function jsonOrThrow(res: Response): Promise<unknown> {
+  if (!res.ok) {
+    let msg = `Request failed (${res.status})`
+    try {
+      const body = await res.json()
+      if (body?.error) msg = body.error
+    } catch { /* keep status */ }
+    throw new Error(msg)
+  }
+  return res.json()
+}
 
 async function listChallenges(): Promise<Challenge[]> {
-  const res = await libraryFetch('/api/challenges');
-  if (!res.ok) return [];
-  const data = await res.json();
-  return (data.challenges ?? []) as Challenge[];
+  const res = await authedFetch('/api/challenges')
+  if (!res.ok) return []
+  const data = await res.json()
+  return (data.challenges ?? []) as Challenge[]
 }
 
-/** A single challenge by numeric id OR uuid (the server's `:id` route
- *  resolves both) — powers the detail screen. Returns null when missing.
- *  Port of nons-library's challengeService.getChallenge. */
+/** idOrUuid is either the numeric challenge id or its public uuid (the
+ *  /challenge/<uuid> detail page) — the backend resolves both. */
 async function getChallenge(idOrUuid: string | number): Promise<Challenge | null> {
-  const res = await libraryFetch(`/api/challenges/${idOrUuid}`);
-  if (!res.ok) return null;
-  return (await res.json()) as Challenge;
+  const res = await authedFetch(`/api/challenges/${idOrUuid}`)
+  if (!res.ok) return null
+  return (await res.json()) as Challenge
 }
 
-// camelCase input → the snake_case body the server expects. Shared by
-// create + update (both take the same full-replace shape).
-function toChallengeBody(input: CreateChallengeInput) {
-  return {
-    title: input.title,
-    description: input.description ?? '',
-    media_type: input.mediaType,
-    private: input.private,
-    target_count: input.targetCount,
-    start_date: input.startDate,
-    end_date: input.endDate,
-    conditions: input.conditions.map((c) => ({ field: c.field, op: c.op, value: c.value })),
-  };
+/** The challenges a user has joined, with progress always computed for that
+ *  user — powers the profile page's "challenges" section. Pass `page` to get
+ *  just one slice (official first, then newest); `total` is always the full count. */
+async function listUserChallenges(userId: number, page?: { limit: number; offset?: number }): Promise<{ challenges: Challenge[]; total: number }> {
+  const qs = page ? `?limit=${page.limit}&offset=${page.offset ?? 0}` : ''
+  const res = await authedFetch(`/api/users/${userId}/challenges${qs}`)
+  if (!res.ok) return { challenges: [], total: 0 }
+  const data = await res.json()
+  const challenges = (data.challenges ?? []) as Challenge[]
+  return { challenges, total: data.total ?? challenges.length }
 }
 
-/** Creates a challenge (the server auto-joins the creator). Port of
- *  nons-library's challengeService.createChallenge. */
+export type CreateChallengeInput = {
+  title: string
+  description?: string
+  mediaType: '' | 'book' | 'movie' | 'series'
+  /** "Personal only": lists publicly but only the creator can join. */
+  private: boolean
+  /** Admins only: publish as an official challenge (ignored for anyone else). */
+  official?: boolean
+  /** null ⇒ "complete every item matching mediaType + conditions". */
+  targetCount: number | null
+  /** Unix seconds; 0 ⇒ unset. */
+  startDate: number
+  endDate: number
+  conditions: ChallengeCondition[]
+}
+
 async function createChallenge(input: CreateChallengeInput): Promise<Challenge> {
-  const res = await libraryFetch('/api/challenges', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(toChallengeBody(input)),
-  });
-  if (!res.ok) throw new Error((await challengeError(res)) || 'Failed to create challenge');
-  return (await res.json()) as Challenge;
+  return jsonOrThrow(
+    await authedFetch('/api/challenges', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: input.title,
+        description: input.description || '',
+        media_type: input.mediaType,
+        private: input.private,
+        official: input.official,
+        target_count: input.targetCount,
+        start_date: input.startDate,
+        end_date: input.endDate,
+        conditions: input.conditions,
+      }),
+    }),
+  ) as Promise<Challenge>
 }
 
-/** Full-replace update of a challenge the caller owns. Port of
- *  nons-library's challengeService.updateChallenge. */
 async function updateChallenge(id: number, input: CreateChallengeInput): Promise<Challenge> {
-  const res = await libraryFetch(`/api/challenges/${id}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(toChallengeBody(input)),
-  });
-  if (!res.ok) throw new Error((await challengeError(res)) || 'Failed to update challenge');
-  return (await res.json()) as Challenge;
-}
-
-async function deleteChallenge(id: number): Promise<void> {
-  const res = await libraryFetch(`/api/challenges/${id}`, { method: 'DELETE' });
-  if (!res.ok) throw new Error('Failed to delete challenge');
-}
-
-// Pulls the server's `{ error }`/`{ message }` string out of a failed
-// response so the create/edit form can surface e.g. "target count must be
-// positive" rather than a generic failure. Best-effort — falls back to null.
-async function challengeError(res: Response): Promise<string | null> {
-  try {
-    const data = await res.json();
-    return data?.error ?? data?.message ?? null;
-  } catch {
-    return null;
-  }
-}
-
-/** The challenges a user has joined, with progress computed for that user —
- *  powers the profile page's Challenges section. Port of nons-library's
- *  challengeService.listUserChallenges. */
-async function listUserChallenges(userId: number): Promise<Challenge[]> {
-  const res = await libraryFetch(`/api/users/${userId}/challenges`);
-  if (!res.ok) return [];
-  const data = await res.json();
-  return (data.challenges ?? []) as Challenge[];
+  return jsonOrThrow(
+    await authedFetch(`/api/challenges/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: input.title,
+        description: input.description || '',
+        media_type: input.mediaType,
+        private: input.private,
+        official: input.official,
+        target_count: input.targetCount,
+        start_date: input.startDate,
+        end_date: input.endDate,
+        conditions: input.conditions,
+      }),
+    }),
+  ) as Promise<Challenge>
 }
 
 async function joinChallenge(id: number): Promise<Challenge> {
-  const res = await libraryFetch(`/api/challenges/${id}/join`, { method: 'POST' });
-  if (!res.ok) throw new Error('Failed to join challenge');
-  return (await res.json()) as Challenge;
+  return jsonOrThrow(await authedFetch(`/api/challenges/${id}/join`, { method: 'POST' })) as Promise<Challenge>
 }
 
 async function leaveChallenge(id: number): Promise<void> {
-  const res = await libraryFetch(`/api/challenges/${id}/join`, { method: 'DELETE' });
-  if (!res.ok) throw new Error('Failed to leave challenge');
+  await jsonOrThrow(await authedFetch(`/api/challenges/${id}/join`, { method: 'DELETE' }))
 }
 
-/** Sets (or joins-and-sets, if not already a participant — the server does
- *  that implicitly) the caller's personal goal for a period challenge, e.g.
- *  "read 20 books this year". Port of nons-library's
- *  challengeService.setChallengeGoal. */
+/** Set the caller's personal target on a per-participant goal challenge (the
+ *  yearly reading challenge), joining them if needed. Returns the updated
+ *  challenge with the viewer's own target/progress. */
 async function setChallengeGoal(id: number, targetCount: number): Promise<Challenge> {
-  const res = await libraryFetch(`/api/challenges/${id}/goal`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ target_count: targetCount }),
-  });
-  if (!res.ok) throw new Error('Failed to set challenge goal');
-  return (await res.json()) as Challenge;
+  return jsonOrThrow(
+    await authedFetch(`/api/challenges/${id}/goal`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target_count: targetCount }),
+    }),
+  ) as Promise<Challenge>
+}
+
+async function deleteChallenge(id: number): Promise<void> {
+  await jsonOrThrow(await authedFetch(`/api/challenges/${id}`, { method: 'DELETE' }))
 }
 
 export const challengeService = {
@@ -184,65 +131,8 @@ export const challengeService = {
   listUserChallenges,
   createChallenge,
   updateChallenge,
-  deleteChallenge,
   joinChallenge,
   leaveChallenge,
   setChallengeGoal,
-};
-
-/** "2026 Reading Challenge" for the official yearly goal, else the challenge's
- *  own title. Port of nons-library's lib/challenge.ts challengeTitle. */
-export function challengeTitle(challenge: Challenge): string {
-  return challenge.official && challenge.period === 'yearly'
-    ? `${challengeYear(challenge)} Reading Challenge`
-    : challenge.title;
-}
-
-/** Media-type display word ("Book"/"Film"/"Series"). Port of nons-library's
- *  lib/challenge.ts typeWord. */
-export function typeWord(type: MediaType): string {
-  return type === 'book' ? 'Book' : type === 'series' ? 'Series' : 'Film';
-}
-
-/** "60" for a fixed target, or "everything matching" for a null target_count.
- *  Port of nons-library's lib/challenge.ts goalLabel. */
-export function goalLabel(challenge: Challenge): string {
-  return challenge.target_count != null ? String(challenge.target_count) : 'everything matching';
-}
-
-/** True for a per-participant goal challenge (each reader sets their own
- *  number), e.g. the official yearly reading challenge. */
-export function isGoalChallenge(challenge: Challenge): boolean {
-  return challenge.period !== '';
-}
-
-/** A challenge condition → its display text. Port of nons-library's
- *  lib/challenge.ts conditionText, without the `t()` translation layer. */
-export function conditionText(cond: ChallengeCondition): string {
-  switch (cond.field) {
-    case 'list_id':
-      return `From: ${cond.label || cond.value}`;
-    case 'person_uuid':
-      return cond.label || cond.value;
-    case 'genre':
-      return `Genre: ${cond.label || cond.value}`;
-    case 'year':
-      if (cond.op === 'gte') return `${cond.value}+`;
-      if (cond.op === 'lte') return `To ${cond.value}`;
-      return cond.label || cond.value;
-    default:
-      return cond.label || cond.value;
-  }
-}
-
-/** The year an official period challenge covers, from its start date. */
-export function challengeYear(challenge: Challenge): number {
-  return new Date(challenge.start_date * 1000).getUTCFullYear();
-}
-
-/** The shared official reading challenge for a given calendar year — matched
- *  on official + yearly period, not on creator (it's system-owned). Mirrors
- *  nons-library's lib/challenge.ts isYearlyReadingGoal. */
-export function isYearlyReadingGoal(challenge: Challenge, year: number): boolean {
-  return challenge.official && challenge.period === 'yearly' && challengeYear(challenge) === year;
+  deleteChallenge,
 }

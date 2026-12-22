@@ -1,0 +1,133 @@
+:root {
+  /* The accent is SomeShelf's violet. */
+  color-scheme: light;
+  --bg: #fbfaf7;
+  --fg: #1d1d1b;
+  --muted: #77756e;
+  --accent: #5a5ba3;
+  --danger: #e5484d;
+  --gold: #e29a12;
+  --done: #2fa874;
+  --card: color-mix(in srgb, var(--fg) 4%, var(--bg));
+  --fill: color-mix(in srgb, var(--fg) 7%, transparent);
+  --line: color-mix(in srgb, var(--muted) 25%, transparent);
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 15px; line-height: 1.45;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] { color-scheme: dark; --bg: #121214; --fg: #e8e6e1; --muted: #918f8a; --accent: #8f90dc; }
+}
+:root[data-theme='dark'] { color-scheme: dark; --bg: #121214; --fg: #e8e6e1; --muted: #918f8a; --accent: #8f90dc; }
+:root[data-theme='night'] { color-scheme: dark; --bg: #000; --fg: #d6d5d2; --muted: #85837f; --accent: #8f90dc; }
+:root[data-theme='paper'] { --bg: #f4ecd8; --fg: #3b2f20; --muted: #857457; --accent: #7a4f9a; }
+
+*, *::before, *::after { box-sizing: border-box; }
+* { -webkit-tap-highlight-color: transparent; }
+/* "Animations" turned off in the settings. */
+html.no-motion *, html.no-motion *::before, html.no-motion *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+html, body, #app { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
+body { background: var(--bg); color: var(--fg); -webkit-user-select: none; user-select: none; cursor: default; }
+/* It is an app: its words are not text to select, except the ones people wrote. */
+p, input, textarea, [contenteditable], .text { -webkit-user-select: text; user-select: text; }
+:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
+html.mobile :focus { outline: none; }
+h1, h2, h3, h4, p { margin: 0; }
+h1 { font-size: 1.55rem; font-weight: 680; letter-spacing: -0.015em; line-height: 1.2; }
+h2 { font-size: 1.12rem; font-weight: 640; letter-spacing: -0.005em; }
+h3 { font-size: 0.95rem; font-weight: 600; }
+a { color: inherit; text-decoration: none; -webkit-user-drag: none; cursor: default; }
+img { -webkit-user-drag: none; }
+p a, a.text-link { color: var(--accent); }
+p a:hover, a.text-link:hover, a.quiet:hover { text-decoration: underline; }
+::placeholder { color: color-mix(in srgb, var(--muted) 85%, transparent); }
+
+/* Buttons. Plain is an outline; .primary the one thing to do; .soft a quiet filled one; .ghost only its words. */
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: default; }
+button:disabled { opacity: 0.45; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; min-height: 34px; padding: 0 0.95rem;
+  border: 1px solid var(--line); border-radius: 999px; font-size: 0.88rem; font-weight: 550; white-space: nowrap; flex-shrink: 0;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, scale 120ms ease;
+}
+.btn:hover:not(:disabled) { background: var(--fill); }
+.btn:active:not(:disabled), .chip:active:not(:disabled) { scale: 0.97; }
+.btn.primary { background: var(--accent); border-color: transparent; color: var(--bg); font-weight: 620; }
+.btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--fg)); }
+.btn.soft { border-color: transparent; background: var(--fill); }
+.btn.soft:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 11%, transparent); }
+.btn.ghost { border-color: transparent; }
+.btn.danger { color: var(--danger); }
+.btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.btn.small { min-height: 28px; padding: 0 0.7rem; font-size: 0.8rem; }
+.chip {
+  display: inline-flex; align-items: center; gap: 0.4rem; min-height: 32px; padding: 0 0.8rem; border-radius: 999px; white-space: nowrap; flex-shrink: 0;
+  font-size: 0.85rem; font-weight: 520; color: var(--muted); background: var(--fill); transition: background-color 120ms ease, color 120ms ease, scale 120ms ease;
+}
+.chip:hover { color: var(--fg); }
+.chip.on { color: var(--bg); background: var(--fg); }
+.tag { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.12rem 0.55rem; border-radius: 999px; background: var(--fill); color: var(--muted); font-size: 0.75rem; font-weight: 550; white-space: nowrap; }
+
+.input {
+  display: block; width: 100%; min-height: 38px; padding: 0.5rem 0.85rem; border: 1px solid transparent; border-radius: 12px; outline: none;
+  font: inherit; font-size: 0.92rem; color: var(--fg); background: var(--fill); transition: border-color 120ms ease, background-color 120ms ease; -webkit-appearance: none; appearance: none;
+}
+.input:focus, .input:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: color-mix(in srgb, var(--fg) 4%, transparent); }
+textarea.input { min-height: 84px; resize: vertical; line-height: 1.5; }
+.field { display: flex; flex-direction: column; gap: 0.35rem; min-width: 0; }
+.field > span, .label { font-size: 0.78rem; font-weight: 600; color: var(--muted); }
+
+/* Laying things out. */
+.row { display: flex; align-items: center; gap: 0.6rem; min-width: 0; }
+.col { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
+.wrap { flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+.between { justify-content: space-between; }
+.end { justify-content: flex-end; }
+.muted { color: var(--muted); }
+.small { font-size: 0.82rem; }
+.tiny { font-size: 0.74rem; }
+.strong { font-weight: 600; }
+.center { text-align: center; }
+.cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clamp2, .clamp3 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.clamp3 { -webkit-line-clamp: 3; line-clamp: 3; }
+.nums { font-variant-numeric: tabular-nums; }
+.accent { color: var(--accent); }
+.bad { color: var(--danger); }
+.gold { color: var(--gold); }
+.card { background: var(--card); border-radius: 18px; padding: 1rem 1.1rem; }
+.scroll-x { display: flex; gap: 0.45rem; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+.scroll-x::-webkit-scrollbar { display: none; }
+hr { width: 100%; margin: 0; border: 0; border-top: 1px solid var(--line); }
+.covers { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 1.3rem 1.05rem; }
+.covers > * { min-width: 0; }
+
+/* On/off settings are switches: a pill with a knob that slides across. */
+input[type='checkbox'][role='switch'] {
+  --w: 2.5rem; --h: 1.4rem; --pad: 3px;
+  appearance: none; -webkit-appearance: none; position: relative; flex-shrink: 0; width: var(--w); height: var(--h); margin: 0;
+  border-radius: 999px; background: color-mix(in srgb, var(--fg) 22%, transparent); transition: background-color 180ms ease;
+}
+input[type='checkbox'][role='switch']::before {
+  content: ''; position: absolute; top: var(--pad); left: var(--pad); width: calc(var(--h) - 2 * var(--pad)); height: calc(var(--h) - 2 * var(--pad));
+  border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.35); transition: transform 180ms ease;
+}
+input[type='checkbox'][role='switch']:checked { background: var(--accent); }
+input[type='checkbox'][role='switch']:checked::before { transform: translateX(calc(var(--w) - var(--h))); }
+input[type='range'] { accent-color: var(--accent); }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--fg) 18%, transparent); border-radius: 999px; border: 3px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--fg) 32%, transparent); }
+html.mobile ::-webkit-scrollbar { display: none; }
+
+/* Phones: fingers need bigger targets than a pointer. */
+html.mobile { font-size: 16px; }
+html.mobile .btn { min-height: 42px; }
+html.mobile .btn.small { min-height: 36px; }
+html.mobile .chip { min-height: 38px; }
+html.mobile .input { min-height: 46px; }
+html.mobile input[type='checkbox'][role='switch'] { --w: 3.1rem; --h: 1.75rem; }
+@media (max-width: 640px) { .covers { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 1.1rem 0.8rem; } }
+@keyframes rise { from { opacity: 0; translate: 0 10px; } }
+@keyframes shimmer { to { background-position: -200% 0; } }

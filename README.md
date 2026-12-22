@@ -1,58 +1,48 @@
-`& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" reverse tcp:8080 tcp:8080`
+# SomeShelf, the app
 
-# Welcome to your Expo app 👋
+[SomeShelf](https://someshelf.com) for Windows, macOS, Linux and Android: books, films and series on one shelf. Tauri 2, Rust and Svelte 5.
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+What makes it an app and not the website in a window:
 
-## Get started
+- Every request is made by Rust. The session lives in the system's keychain, never in the page.
+- It opens offline: what was loaded before is shown, and changes to your shelf wait and are sent later.
+- Covers are kept on the device.
+- Messages come over a socket held by Rust, with system notifications and a count on the icon.
+- Its own title bar, sidebar, shortcuts and `someshelf://` links on a computer; a tab bar, sheets and the back gesture on a phone.
 
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+## Running it
 
 ```bash
-npm run reset-project
+npm install
+npm run app
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+This talks to the real server. For a [server](https://github.com/NonsCorporation/NonsLibraryServer) on this machine:
 
-### Other setup steps
+```bash
+SHELF_API_URL=http://localhost:8081 npm run app
+```
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+To work on the screens in a browser (requests go to `SHELF_API_URL`, or `http://localhost:8081`), open http://localhost:1421 after:
 
-## Learn more
+```bash
+npm run dev:web
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+Checks:
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+```bash
+npm run check && npm run build && (cd src-tauri && cargo test)
+```
 
-## Join the community
+## Where things are
 
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+| | |
+|---|---|
+| `src-tauri/src` | session, requests, offline memory, socket, pictures, Google sign-in, saving files |
+| `src/lib/native.ts` | all the page asks of Rust (`src/dev/native.ts` stands in for it in a browser) |
+| `src/routes.ts` | which screen is at which address (the same as the website's) |
+| `src/screens`, `src/components` | the screens, and their parts by feature |
+| `src/ui` | buttons, dialogs, menus, covers, stars |
+| `src/state` | signed-in user, shelf, messages, settings, router |
+| `src/services`, `src/lib` | the server's API, shared with the web client |
