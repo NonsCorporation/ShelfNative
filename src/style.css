@@ -131,3 +131,16 @@ html.mobile input[type='checkbox'][role='switch'] { --w: 3.1rem; --h: 1.75rem; }
 @media (max-width: 640px) { .covers { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 1.1rem 0.8rem; } }
 @keyframes rise { from { opacity: 0; translate: 0 10px; } }
 @keyframes shimmer { to { background-position: -200% 0; } }
+
+/* What people write, on the page and in the editor. */
+.rich > :first-child { margin-top: 0; }
+.rich > :last-child { margin-bottom: 0; }
+.rich p { margin: 0.55em 0; }
+.rich ul, .rich ol { margin: 0.5em 0; padding-left: 1.4em; }
+.rich blockquote { margin: 0.6em 0; padding-left: 0.9em; border-left: 3px solid color-mix(in srgb, var(--accent) 50%, transparent); color: var(--muted); }
+.rich a { color: var(--accent); font-weight: 520; }
+.rich a:hover { text-decoration: underline; }
+.rich .spoiler-text { border-radius: 4px; padding: 0 2px; background: color-mix(in srgb, var(--fg) 16%, transparent); }
+.rich .spoiler-text:not(.revealed) { color: transparent; background: color-mix(in srgb, var(--fg) 72%, var(--bg)); }
+.tiptap .spoiler-text:not(.revealed) { color: inherit; background: color-mix(in srgb, var(--fg) 16%, transparent); }
+select.input { appearance: none; padding-right: 2.2rem; background-repeat: no-repeat; background-position: right 0.8rem center; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }

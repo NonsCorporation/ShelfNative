@@ -77,3 +77,17 @@ export function match(pattern: string, path = router.path): Record<string, strin
   }
   return found
 }
+
+/** What this page's own address asks for. A screen reads it through this, so that it does not follow the address of the page that comes after it. Call it while the screen is being made. */
+export function page() {
+  const { id } = stops[index]
+  const search = $derived(stops.find((s) => s.id === id)?.search ?? '')
+  const params = $derived(new URLSearchParams(search))
+  return {
+    /** What `key` is set to, or ''. */
+    get: (key: string) => params.get(key) ?? '',
+    set: (changes: Record<string, string | number | null | undefined>) => {
+      if (stops[index].id === id) setParams(changes)
+    },
+  }
+}

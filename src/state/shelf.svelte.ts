@@ -8,8 +8,8 @@ export const shelf = $state({ collections: [] as Collection[], lists: [] as Cura
 
 export async function loadShelf() {
   await Promise.allSettled([
-    collectionService.listCollections().then((c) => (shelf.collections = c)),
-    listService.listLists().then((l) => (shelf.lists = l)),
+    collectionService.listCollections().then((c) => { shelf.collections = c }),
+    listService.listLists().then((l) => { shelf.lists = l }),
     refreshUnread(),
   ])
 }

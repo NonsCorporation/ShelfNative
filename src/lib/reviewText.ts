@@ -6,8 +6,8 @@ export function reviewToPlainText(value: string): string {
   // Not HTML — already plain text.
   if (!/<[a-z][\s\S]*>/i.test(value)) return value
   if (typeof window !== 'undefined' && typeof DOMParser !== 'undefined') {
-    const doc = new DOMParser().parseFromString(value, 'text/html')
-    return (doc.body.textContent || '').trim()
+    const doc = new DOMParser().parseFromString(value.replace(/<\/(p|li|blockquote)>/g, ' $&'), 'text/html')
+    return (doc.body.textContent || '').replace(/ +/g, ' ').trim()
   }
   // SSR fallback: strip tags and collapse whitespace.
   return value

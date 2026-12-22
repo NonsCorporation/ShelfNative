@@ -51,14 +51,14 @@
   {#if isMobile}
     <div class="portal" {@attach toBody}>
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <Sheet {label} onClose={close}><div class="inside" class:menu onclick={(e) => { e.stopPropagation(); if (menu) close() }}>{@render children(close)}</div></Sheet>
+      <Sheet {label} onClose={close}><div class="inside" class:menu onclick={() => menu && close()}>{@render children(close)}</div></Sheet>
     </div>
   {:else}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div
       class="panel inside" class:menu data-over bind:this={panel} {@attach toBody} transition:appear
       style="width: {width}px; left: {spot.x}px; {spot.up ? `bottom: ${spot.y}px; max-height: ${innerHeight - spot.y - 10}px` : `top: ${spot.y}px; max-height: ${innerHeight - spot.y - 10}px`}; transform-origin: {spot.up ? 'bottom' : 'top'}"
-      onclick={(e) => { e.stopPropagation(); if (menu) close() }}
+      onclick={() => menu && close()}
     >{@render children(close)}</div>
   {/if}
 {/if}

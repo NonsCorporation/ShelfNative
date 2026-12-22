@@ -7,6 +7,8 @@ type Route = { at: string; load: () => Promise<{ default: Component<any> }>; /**
 
 export const routes: Route[] = [
   { at: '/', load: () => import('@/screens/Feed.svelte') },
+  { at: '/library', needs: 'library', load: () => import('@/screens/Library.svelte') },
+  { at: '/u/:id/library', needs: 'profile', load: () => import('@/screens/Library.svelte') },
 ]
 
 const loaded = new Map<string, Component<any>>()

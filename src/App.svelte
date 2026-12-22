@@ -15,6 +15,7 @@
   import Nav from '@/shell/Nav.svelte'
   import Top from '@/shell/Top.svelte'
   import Login from '@/shell/Login.svelte'
+  import MediaDialogs from '@/components/media/MediaDialogs.svelte'
   import ConfirmDialog from '@/ui/ConfirmDialog.svelte'
   import Empty from '@/ui/Empty.svelte'
   import Icon from '@/ui/Icon.svelte'
@@ -126,6 +127,7 @@
   </div>
 </div>
 
+<MediaDialogs />
 {#if app.login}<Login {...app.login} />{/if}
 {#if app.question}
   <ConfirmDialog title={app.question.title} message={app.question.message} confirmLabel={app.question.confirm} danger={app.question.danger ?? true} onConfirm={() => app.question?.answer(true)} onCancel={() => app.question?.answer(false)} />
