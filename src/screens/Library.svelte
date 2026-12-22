@@ -13,6 +13,9 @@
   import Shelves, { type ShelfKey } from '@/components/library/Shelves.svelte'
   import CollectionDialog from '@/components/library/CollectionDialog.svelte'
   import AddToCollection from '@/components/library/AddToCollection.svelte'
+  import ExportDialog from '@/components/import/ExportDialog.svelte'
+  import ImportDialog from '@/components/import/ImportDialog.svelte'
+  import ScanDialog from '@/components/import/ScanDialog.svelte'
   import MediaCard from '@/components/media/MediaCard.svelte'
   import MediaRow from '@/components/media/MediaRow.svelte'
   import StatusButton from '@/components/media/StatusButton.svelte'
@@ -185,6 +188,9 @@
 
   let settings = $state<Collection | null>(null)
   let adding = $state(false)
+  // `?add=import` from the settings.
+  const moving = $derived(theirs ? '' : at.get('add'))
+  const stop = (changed = false) => { at.set({ add: null }); if (changed) version++ }
   const heading = $derived(owner ? t('libraryOf', { name: owner.name }) : inside ? inside.name : shelf === 'all' ? t('library') : t({ wishlist: 'shelfWishlist', active: 'shelfActive', done: 'shelfDone', dnf: 'shelfDNF', favorites: 'favorites' }[shelf]))
   const pickShelf = (s: ShelfKey) => set({ shelf: s === 'all' ? null : s, collection: null })
   const pickCollection = (c: number | null) => set({ collection: c ? String(c) : null, shelf: null })
@@ -262,7 +268,9 @@
             {/snippet}
           </Popover>
           <IconButton icon={prefs.libraryView === 'grid' ? 'list' : 'grid'} label={t(prefs.libraryView === 'grid' ? 'listView' : 'gridView')} onclick={() => setPref('libraryView', prefs.libraryView === 'grid' ? 'list' : 'grid')} />
-          {#if !theirs}<IconButton icon="checkAll" label={t('batchSelect')} pressed={!!picked} onclick={() => (picked = picked ? null : [])} />{/if}
+          {#if !theirs}<IconButton icon="checkAll" label={t('batchSelect')} pressed={!!picked} onclick={() => (picked = picked ? null : [])} />
+            <IconButton icon="barcode" label={t('scanBarcode')} onclick={() => at.set({ add: 'scan' })} />
+            <Popover menu label={t('more')} icon="more">{#snippet children()}<button onclick={() => at.set({ add: 'import' })}><Icon name="upload" />{t('importLibrary')}</button><button onclick={() => at.set({ add: 'export' })}><Icon name="download" />{t('exportLibrary')}</button>{/snippet}</Popover>{/if}
         </div>
       </div>
 
@@ -302,6 +310,7 @@
 {/if}
 {#if settings}<CollectionDialog collection={settings} onClose={(gone) => { if (gone && collection === settings?.id) pickCollection(null); settings = null; version++ }} />{/if}
 {#if adding && inside}<AddToCollection collection={inside} onClose={(changed) => { adding = false; if (changed) version++ }} />{/if}
+{#if moving === 'import'}<ImportDialog onClose={stop} />{:else if moving === 'export'}<ExportDialog onClose={() => stop()} />{:else if moving === 'scan'}<ScanDialog onClose={stop} />{/if}
 
 <style>
   .library { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: 2.2rem; }
