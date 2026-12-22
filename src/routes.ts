@@ -8,6 +8,7 @@ type Route = { at: string; load: () => Promise<{ default: Component<any> }>; /**
 export const routes: Route[] = [
   { at: '/', load: () => import('@/screens/Feed.svelte') },
   { at: '/library', needs: 'library', load: () => import('@/screens/Library.svelte') },
+  ...['/b/:id', '/m/:id', '/shelf/:id'].map((at) => ({ at, load: () => import('@/screens/Media.svelte') })),
   { at: '/u/:id/library', needs: 'profile', load: () => import('@/screens/Library.svelte') },
 ]
 
