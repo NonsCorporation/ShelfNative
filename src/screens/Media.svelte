@@ -28,6 +28,7 @@
   import Stars from '@/ui/Stars.svelte'
   import Editor from '@/components/text/Editor.svelte'
   import RichText from '@/components/text/RichText.svelte'
+  import MediaEditor from '@/components/edit/MediaEditor.svelte'
   import Awards from '@/components/media/Awards.svelte'
   import Connections from '@/components/media/Connections.svelte'
   import EpisodeDialog from '@/components/media/EpisodeDialog.svelte'
@@ -275,7 +276,7 @@
       <Reviews item={it} anchor={at.get('review')} {version} onaverage={(value, count) => !average.count && (average = { value, count })} />
     </div>
   </div>
-  {#if open === 'share'}<ShareMedia item={shown} onClose={() => (open = null)} />{/if}
+  {#if open === 'share'}<ShareMedia item={shown} onClose={() => (open = null)} />{:else if open === 'edit' && item}<MediaEditor {item} onClose={(changed) => { open = null; if (changed) void load() }} />{/if}
 {/if}
 {#if episode}<EpisodeDialog uuid={episode} onClose={() => { episode = ''; at.set({ episode: null }) }} />{/if}
 

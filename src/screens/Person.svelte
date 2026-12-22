@@ -13,6 +13,8 @@
   import type { MediaType, ShelfStatus } from '@/types'
   import Avatar from '@/ui/Avatar.svelte'
   import Empty from '@/ui/Empty.svelte'
+  import PersonEditor from '@/components/edit/PersonEditor.svelte'
+  import { librarian } from '@/state/edit.svelte'
   import IconButton from '@/ui/IconButton.svelte'
   import Rail from '@/ui/Rail.svelte'
   import Skeleton from '@/ui/Skeleton.svelte'
@@ -32,6 +34,7 @@
   let data = $state.raw<Data | null>(null)
   let yours = $state.raw<(Work & { status: ShelfStatus | ''; rating: number })[]>([])
   let ready = $state(false)
+  let editing = $state(false)
   const load = () => authedFetch(`/api/people/${id}`).then(async (r) => void (data = r.ok ? await r.json() : null), () => {}).finally(() => (ready = true))
   $effect(() => { void load(); void loadMine() })
   $effect(() => {
@@ -55,6 +58,7 @@
     </div>
     <div class="main col">
       <div class="row top"><div class="grow"><h1>{name}</h1>{#if life[0] || life[1]}<p class="muted small">{life[0] || '?'}{life[1] ? ` – ${life[1]}` : ''}</p>{/if}</div>
+        {#if auth.user}<IconButton icon="pencil" label={t(librarian() ? 'edit' : 'suggestEdit')} onclick={() => (editing = true)} />{/if}
         <IconButton icon="link" label={t('copyLink')} onclick={() => copy(`${SITE_URL}/p/${p.uuid}`)} />
       </div>
       {#if data.aliases?.length}<div class="col also"><span class="label">{t('alsoKnownAs')}</span><div class="row wrap">{#each data.aliases as a (a.name + a.lang)}{@const on = name === a.name && name !== p.name}<button class="chip" class:on onclick={() => at.set({ lang: on ? null : aliasLang(a) })}>{a.name}{#if a.lang}<span class="tiny">{a.lang.toUpperCase()}</span>{/if}</button>{/each}</div></div>{/if}
@@ -68,6 +72,8 @@
     </div>
   </div>
 {:else if ready}<Empty icon="person" title={t('itemNotFound')} />{:else}<Skeleton count={5} />{/if}
+
+{#if editing && data}<PersonEditor person={{ id: 0, credit_count: 0, ...data.person }} onClose={() => (editing = false)} onsaved={() => { editing = false; void load() }} />{/if}
 
 <style>
   .page { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 2.2rem; }

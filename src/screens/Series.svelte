@@ -7,6 +7,11 @@
   import Cover from '@/ui/Cover.svelte'
   import Empty from '@/ui/Empty.svelte'
   import Icon from '@/ui/Icon.svelte'
+  import Dialog from '@/ui/Dialog.svelte'
+  import IconButton from '@/ui/IconButton.svelte'
+  import SeriesEdit from '@/components/edit/SeriesEdit.svelte'
+  import { back } from '@/state/router.svelte'
+  import { librarian } from '@/state/edit.svelte'
   import Skeleton from '@/ui/Skeleton.svelte'
   import Poster from '@/components/media/Poster.svelte'
   import Shelve from '@/components/media/Shelve.svelte'
@@ -17,6 +22,7 @@
   let series = $state.raw<SeriesPageData | null>(null)
   let whole = $state.raw<FranchisePageData | null>(null)
   let ready = $state(false)
+  let editing = $state(false)
   $effect(() => {
     void loadMine()
     void (universe ? connectionService.getFranchise(id).then((d) => void (whole = d)) : connectionService.getSeries(id).then((d) => void (series = d))).finally(() => (ready = true))
@@ -32,7 +38,7 @@
 
 {#if series}
   <div class="page col">
-    <div class="col head"><span class="muted small row"><Icon name="library" size={16} />{[t('seriesTitle'), role(series.series.role)].filter(Boolean).join(' · ')}</span><h1>{series.series.name}</h1><span class="muted small">{t('seriesEntries', { n: series.items.length })}</span>{#if series.series.description}<p>{series.series.description}</p>{/if}
+    <div class="col head"><span class="muted small row"><Icon name="library" size={16} />{[t('seriesTitle'), role(series.series.role)].filter(Boolean).join(' · ')}</span><div class="row between"><h1>{series.series.name}</h1>{#if librarian()}<IconButton icon="pencil" label={t('edit')} onclick={() => (editing = true)} />{/if}</div><span class="muted small">{t('seriesEntries', { n: series.items.length })}</span>{#if series.series.description}<p>{series.series.description}</p>{/if}
       {#if series.franchise}<a class="chip" href="/franchise/{series.franchise.uuid}"><Icon name="globe" size={15} />{series.franchise.name}</a>{/if}</div>
     <ol>
       {#each series.items as it (it.media.id)}
@@ -51,6 +57,7 @@
     {/each}
   </div>
 {:else if ready}<Empty icon="library" title={t('itemNotFound')} />{:else}<Skeleton count={5} />{/if}
+{#if editing}<Dialog title={t('edit')} width={680} onClose={() => (editing = false)}><SeriesEdit uuid={id} onchange={() => connectionService.getSeries(id).then((d) => (series = d))} ondelete={() => { editing = false; back() }} /></Dialog>{/if}
 
 <style>
   .page { max-width: 720px; margin: 0 auto; }
