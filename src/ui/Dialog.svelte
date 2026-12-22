@@ -69,6 +69,7 @@
   const keepInView = (e: FocusEvent) => {
     if (!(e.target as Element).matches('input, textarea')) return
     setTimeout(() => {
+      if (!body) return
       const field = (e.target as HTMLElement).getBoundingClientRect()
       const area = body.getBoundingClientRect()
       if (field.top >= area.top && field.bottom <= area.bottom) return

@@ -16,7 +16,7 @@
 <div class="poster">
   <MediaCard item={{ ...item, author, status: had?.status }} {typed} {below} />
   {#if rank}<span class="rank nums">{rank}</span>{/if}
-  {#if !had}<button title={t('addToShelf')} aria-label={t('addToShelf')} onclick={() => setStatus(item, 'wishlist', (s) => noteStatus(item, s))}><Icon name="plus" size={17} /></button>{/if}
+  {#if !had && /^\d+$/.test(item.id)}<button title={t('addToShelf')} aria-label={t('addToShelf')} onclick={() => setStatus(item, 'wishlist', (s) => noteStatus(item, s))}><Icon name="plus" size={17} /></button>{/if}
 </div>
 
 <style>

@@ -122,7 +122,7 @@
     {@const b = a.bingo}
     <a class="card about bingo" href={a.user.handle || a.user.uuid ? bingoPath(b.boardId, a.user.uuid || a.user.handle, b.runId) : bingoPath(b.boardId)}>
       <span class="b"><Board rows={b.rows} cols={b.cols} cells={b.cells ?? []} free={b.freeCenter} kind={b.kind} mask={b.mask} answers={b.answers} mini /></span>
-      <span class="grow"><span class="strong title">{b.title}</span><span class="muted small">{t('bingoSquares', { n: b.done, total: b.total })}</span><span class="small accent strong">{t('bingoLines', { n: b.lines })}</span></span>
+      <span class="grow"><span class="strong title">{b.title}</span><span class="muted small">{t('bingoSquares', { n: b.done, total: b.total })}</span><span class="small accent strong">{t('bingoLines', { count: b.lines })}</span></span>
     </a>
   {/if}
   {#if a.mentions?.length && !editing}<div class="card col about">{#each a.mentions as m (m.id)}<MentionCard {m} />{/each}</div>{/if}

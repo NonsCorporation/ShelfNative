@@ -12,7 +12,7 @@
 
   // Finding a book, film or series: in your library first, then in the whole catalog.
   export type Pick = { id: string; uuid?: string; type: MediaType; title: string; author?: string; director?: string; year?: number; coverUrl?: string; genre?: string | string[] }
-  let { type, library = false, types = false, exclude, picked, limit = 30, onpick }: {
+  let { type, library = false, types = false, exclude, picked, limit = 30, focus = true, onpick }: {
     type?: MediaType
     /** Offer what is on your shelf before anything is typed, and first after. */
     library?: boolean
@@ -22,6 +22,8 @@
     /** The ones already in: a tick instead of a plus. */
     picked?: Set<string>
     limit?: number
+    /** Ready to type in as soon as it shows. */
+    focus?: boolean
     onpick: (item: Pick) => void
   } = $props()
 
@@ -76,7 +78,7 @@
 {/snippet}
 
 <div class="picker">
-  <Search bind:value={q} placeholder={t('searchCatalogPlaceholder')} autofocus />
+  <Search bind:value={q} placeholder={t('searchCatalogPlaceholder')} autofocus={focus} />
   {#if types && !type}
     <div class="scroll-x">
       <button class="chip" class:on={!only} onclick={() => (only = undefined)}>{t('all')}</button>

@@ -6,7 +6,7 @@ import { auth } from './auth.svelte'
 // Your own library, for the screens that show other things and say which of them you have.
 export const mine = $state({ items: [] as MediaItem[], ready: false })
 let got = ''
-const byId = $derived(new Map(mine.items.map((i) => [i.id, i])))
+const byId = $derived(new Map(mine.items.flatMap((i) => [[i.id, i], [i.uuid ?? i.id, i]])))
 export const own = (id: string | number): MediaItem | undefined => byId.get(String(id))
 
 /** Asks for it, unless what is here is still right. */
