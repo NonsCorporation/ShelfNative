@@ -1,3 +1,4 @@
+import { LOGO_BOX, LOGO_SMALL } from '@/lib/logo'
 import { picture } from '@/lib/native'
 
 // Drawing the pictures that are shared: cards with a cover, some words, the name of the site.
@@ -98,26 +99,15 @@ export function stars(x: Ctx, value: number, left: number, top: number, size: nu
   }
 }
 
-const HALF = new Path2D('m 281.77771,168.55891 a 58.151039,58.151039 47.226629 0 1 55.84784,60.36644 v 137.13181 h -55.84784 z')
+const MARK = new Path2D(LOGO_SMALL)
 /** The logo and the site's name. */
 export function brand(x: Ctx, left: number, top: number, size: number, fill: string, name = true) {
   x.save()
   x.translate(left, top)
-  x.scale(size / 340, size / 340)
-  x.translate(-86, -89)
+  x.scale(size / LOGO_BOX[2], size / LOGO_BOX[2])
+  x.translate(-LOGO_BOX[0], -LOGO_BOX[1])
   x.fillStyle = fill
-  for (const m of [[2.446384, -337.33813, -404.93892], [-2.446384, 837.74641, -411.14917]]) {
-    x.save()
-    x.translate(89.6, 89.6)
-    x.scale(0.65, 0.65)
-    x.transform(m[0], 0, 0, 2.4904064, m[1], m[2])
-    x.fill(HALF)
-    x.restore()
-  }
-  box(x, 211, 112, 90, 200, 16, fill)
-  x.beginPath()
-  x.arc(256, 376, 42, 0, 7)
-  x.fill()
+  x.fill(MARK)
   x.restore()
   if (name) write(x, ['someshelf.com'], left + size * 1.35, top + size * 0.5 - size * 0.42, size * 0.84, `500 ${size * 0.62}px ${FONT}`, fill)
 }
