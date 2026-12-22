@@ -35,6 +35,24 @@ Checks:
 npm run check && npm run build && (cd src-tauri && cargo test)
 ```
 
+Horizon shows only when built with `VITE_HORIZON_ON=1`, as in the web client.
+
+## Android
+
+The project is in `src-tauri/gen/android`. With Android Studio's SDK and NDK installed (`ANDROID_HOME`, `NDK_HOME`) and a phone plugged in:
+
+```bash
+npx tauri android dev
+```
+
+## Releases
+
+A tag builds the installers and the APK and puts them in a draft release; `.github/workflows/release.yml` says which secrets sign it.
+
+```bash
+git tag v1.0.0 && git push origin v1.0.0
+```
+
 ## Where things are
 
 | | |

@@ -1,0 +1,124 @@
+# The installers for Windows, macOS, Linux and Android. A tag (v1.2.3) puts them in a draft release to look over and
+# publish; started by hand, they are only kept with the run.
+#
+# Settings → Secrets and variables → Actions:
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD: signs the APK. Without
+#   them a debug APK is built, which installs but cannot be updated by a signed one.
+# Variables there, both optional: SHELF_API_URL, SHELF_SITE_URL (another server than SomeShelf's), VITE_HORIZON_ON (1).
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  VITE_HORIZON_ON: ${{ vars.VITE_HORIZON_ON }}
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, args: '', files: 'nsis/*.exe' }
+          - { os: macos-latest, args: '--target universal-apple-darwin', files: 'dmg/*.dmg' }
+          - { os: ubuntu-22.04, args: '', files: '{deb/*.deb,rpm/*.rpm,appimage/*.AppImage}' }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+      - name: The server to talk to
+        if: vars.SHELF_API_URL != ''
+        shell: bash
+        run: |
+          echo "SHELF_API_URL=${{ vars.SHELF_API_URL }}" >> "$GITHUB_ENV"
+          [ -z "${{ vars.SHELF_SITE_URL }}" ] || echo "SHELF_SITE_URL=${{ vars.SHELF_SITE_URL }}" >> "$GITHUB_ENV"
+      - run: npm ci
+      - run: npx tauri build ${{ matrix.args }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: someshelf-${{ runner.os }}
+          path: src-tauri/target/**/release/bundle/${{ matrix.files }}
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      # The runner has the Android SDK; the NDK is added.
+      - name: Android NDK
+        run: |
+          SDKMANAGER=$(command -v sdkmanager || ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | tail -n 1)
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "ndk;27.3.13750724"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+      - name: The server to talk to
+        if: vars.SHELF_API_URL != ''
+        run: |
+          echo "SHELF_API_URL=${{ vars.SHELF_API_URL }}" >> "$GITHUB_ENV"
+          [ -z "${{ vars.SHELF_SITE_URL }}" ] || echo "SHELF_SITE_URL=${{ vars.SHELF_SITE_URL }}" >> "$GITHUB_ENV"
+      - run: npm ci
+      - name: The signing key
+        if: env.KEYSTORE != ''
+        env:
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$RUNNER_TEMP/release.jks" "$STORE_PASS" "$KEY_ALIAS" "$KEY_PASS" > src-tauri/gen/android/keystore.properties
+      - run: npx tauri android build --apk --target aarch64 ${{ env.KEYSTORE == '' && '--debug' || '' }}
+      - name: Name the APK
+        run: |
+          mkdir out
+          cp "$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)" "out/SomeShelf-android-arm64${{ env.KEYSTORE == '' && '-debug' || '' }}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: someshelf-Android
+          path: out/*.apk
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [desktop, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: find all -type f -print0 | xargs -0 gh release create "$GITHUB_REF_NAME" --draft --generate-notes --title "SomeShelf $GITHUB_REF_NAME"
