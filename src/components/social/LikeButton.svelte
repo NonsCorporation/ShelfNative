@@ -22,4 +22,4 @@
   }
 </script>
 
-<IconButton icon="heart" label={t('like')} {size} pressed={liked} filled={liked} count={count || undefined} onclick={toggle} />
+<IconButton icon="heart" label={t('like')} {size} pressed={liked} filled={liked} tally={count} onclick={toggle} />

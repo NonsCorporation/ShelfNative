@@ -15,12 +15,12 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="text rich" class:cut={lines > 0} class:plain={!rich} style:--lines={lines || undefined} onclick={reveal}>
+<div class="text rich" class:short={lines > 0} class:plain={!rich} style:--lines={lines || undefined} onclick={reveal}>
   {#if rich}{@html clean}{:else}{html}{/if}
 </div>
 
 <style>
   .rich { line-height: 1.55; overflow-wrap: anywhere; }
   .plain { white-space: pre-wrap; }
-  .cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); line-clamp: var(--lines); overflow: hidden; }
+  .short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); line-clamp: var(--lines); overflow: hidden; }
 </style>

@@ -81,6 +81,9 @@ export const native: Record<Language, Record<string, string>> = {
     reset: 'Reset',
     translators: 'Translators',
     writers: 'Writers',
+    bingoSquares: '{n} of {total} squares',
+    fmtLink: 'Link',
+    welcomeLine: 'Your books, films and series: what you want, what you are at, what you thought of it.',
   },
   ru: {
     pageGone: 'Здесь ничего нет',
@@ -161,6 +164,9 @@ export const native: Record<Language, Record<string, string>> = {
     reset: 'Сбросить',
     translators: 'Переводчики',
     writers: 'Сценаристы',
+    bingoSquares: '{n} из {total} клеток',
+    fmtLink: 'Ссылка',
+    welcomeLine: 'Ваши книги, фильмы и сериалы: что хотите, что сейчас, что думаете.',
   },
   ro: {
     pageGone: 'Aici nu este nimic',
@@ -241,5 +247,8 @@ export const native: Record<Language, Record<string, string>> = {
     reset: 'Resetează',
     translators: 'Traducători',
     writers: 'Scenariști',
+    bingoSquares: '{n} din {total} pătrate',
+    fmtLink: 'Link',
+    welcomeLine: 'Cărțile, filmele și serialele tale: ce vrei, ce urmărești acum, ce părere ai.',
   },
 }

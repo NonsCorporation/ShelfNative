@@ -99,7 +99,7 @@
         <div class="row wrap">{@render who(r)}{#if r.value}<Stars value={r.value} size={15} />{/if}<span class="grow"></span><span class="muted tiny">{showDate(r.updatedAt, true)}</span>{#if r.review}<TextMenu text={r.review} onreply={auth.user ? () => (open = r.id) : undefined} />{/if}</div>
         {#if r.review}<RichText html={r.review} />{/if}
         {#if auth.user && r.id > 0}
-          <div class="row does"><LikeButton review={r.id} /><IconButton icon="comment" label={t('comment')} pressed={open === r.id} count={counts[r.id]} onclick={() => (open = open === r.id ? null : r.id)} /></div>
+          <div class="row does"><LikeButton review={r.id} /><IconButton icon="comment" label={t('comment')} pressed={open === r.id} tally={counts[r.id]} onclick={() => (open = open === r.id ? null : r.id)} /></div>
           {#if open === r.id}<Comments review={r.id} focus oncount={(n) => (counts[r.id] = n)} />{/if}
         {/if}
       </article>
