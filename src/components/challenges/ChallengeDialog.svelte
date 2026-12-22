@@ -54,7 +54,7 @@
   }
 </script>
 
-<Dialog title={t(c ? 'editChallenge' : 'newChallenge')} {onClose} width={520} action={{ label: t(c ? 'save' : 'create'), run: save, disabled: busy || !f.title.trim() }}>
+<Dialog title={t(c ? 'editChallenge' : 'newChallenge')} {onClose} width={520} action={{ label: t(c ? 'save' : 'create'), run: save, disabled: busy || !f.title.trim() || (!f.all && !(Number(f.count) > 0)) }}>
   <div class="col form">
     <label class="field"><span>{t('title')}</span><input class="input" bind:value={f.title} placeholder={t('challengeTitlePlaceholder')} /></label>
     <label class="field"><span>{t('description')}</span><textarea class="input" rows="3" bind:value={f.description}></textarea></label>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { t } from '@/state/i18n.svelte'
   import { auth } from '@/state/auth.svelte'
   import { navigate } from '@/state/router.svelte'
@@ -8,7 +9,7 @@
 
   // The step after signing up. Those who have done it have nothing to do here.
   let done = false
-  $effect(() => { if (!done && auth.user?.finished_introduction !== false) navigate('/', { replace: true }) })
+  $effect(() => { if (!done && auth.user?.finished_introduction !== false) untrack(() => navigate('/', { replace: true })) })
 </script>
 
 <div class="page col">

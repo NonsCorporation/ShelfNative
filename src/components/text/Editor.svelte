@@ -42,10 +42,11 @@
     if (editor && value !== (editor.isEmpty ? '' : editor.getHTML())) editor.commands.setContent(value || '', { emitUpdate: false })
   })
   const keep = (e: Event) => e.preventDefault()
+  let used = $state(false)
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="editor input" class:slim onclick={(e) => e.target === e.currentTarget && editor?.commands.focus()}>
+<div class="editor input" class:used onfocusin={() => (used = true)} class:slim onclick={(e) => e.target === e.currentTarget && editor?.commands.focus()}>
   <div class="host rich" bind:this={host}></div>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="row tools" onmousedown={keep}>
@@ -67,5 +68,6 @@
   .slim { display: flex; flex-direction: column-reverse; padding: 0.35rem 0.5rem; border-radius: 20px; }
   .slim .host :global(.tiptap) { min-height: 0; max-height: 9.5rem; overflow-y: auto; }
   .slim .host :global(.tiptap p) { margin: 0.2em 0; }
-  .slim:not(:focus-within) .tools { display: none; }
+  /* Once shown they stay: were they to go when a press elsewhere takes the focus, what is pressed would move away. */
+  .slim:not(.used) .tools { display: none; }
 </style>

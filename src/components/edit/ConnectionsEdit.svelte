@@ -103,7 +103,7 @@
   <h3>{t('seriesMembership')}</h3>
   {#each conn?.series ?? [] as m (m.series.id)}
     <div class="card">
-      <div class="row"><b class="grow small">{m.series.name}</b><span class="muted small nums">#{m.position}{m.label ? ` · ${m.label}` : ''} / {m.total}</span>{#if librarian()}<IconButton icon="pencil" size={16} label="{t('edit')}: {m.series.name}" pressed={wide === m.series.uuid} onclick={() => (wide = wide === m.series.uuid ? '' : m.series.uuid)} />{/if}<IconButton icon="close" size={16} label="{t('removeLabel')}: {m.series.name}" onclick={() => set(change(() => api.removeSeriesItem(m.series.uuid, id), 'remove_series_item', ref, { series_id: m.series.id, series_name: m.series.name, media_id: id }))} /></div>
+      <div class="row"><b class="grow small">{m.series.name}</b><span class="muted small nums">{[m.position ? `#${m.position} / ${m.total}` : '', m.label].filter(Boolean).join(' · ')}</span>{#if librarian()}<IconButton icon="pencil" size={16} label="{t('edit')}: {m.series.name}" pressed={wide === m.series.uuid} onclick={() => (wide = wide === m.series.uuid ? '' : m.series.uuid)} />{/if}<IconButton icon="close" size={16} label="{t('removeLabel')}: {m.series.name}" onclick={() => set(change(() => api.removeSeriesItem(m.series.uuid, id), 'remove_series_item', ref, { series_id: m.series.id, series_name: m.series.name, media_id: id }))} /></div>
       {#if wide === m.series.uuid}<div class="in"><SeriesEdit uuid={m.series.uuid} onchange={() => { void load(); onchange() }} ondelete={() => { wide = ''; void load(); onchange() }} /></div>{/if}
     </div>
   {/each}

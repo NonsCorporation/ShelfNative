@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { fly } from 'svelte/transition'
   import { app, toast } from '@/state/app.svelte'
   import { auth, refreshUser } from '@/state/auth.svelte'
@@ -65,7 +66,7 @@
   })
   // Someone new is asked about themselves first.
   $effect(() => {
-    if (auth.user?.finished_introduction === false && router.path !== '/welcome') navigate('/welcome')
+    if (auth.user?.finished_introduction === false && router.path !== '/welcome') untrack(() => navigate('/welcome', { replace: true }))
   })
 
   let shown = $state.raw<(Shown & { id: number }) | null>(null)
