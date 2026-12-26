@@ -7,15 +7,19 @@
   let { children, size = 122 }: { children: Snippet; size?: number } = $props()
   let el = $state<HTMLElement>()!
   let more = $state({ left: false, right: false })
-  const look = () => (more = { left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 })
+  const look = () => {
+    if (!el) return
+    more = { left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 }
+  }
   $effect(() => {
+    if (!el) return
     const seen = new ResizeObserver(look)
     const changed = new MutationObserver(look)
     seen.observe(el)
     changed.observe(el, { childList: true, subtree: true })
     return () => (seen.disconnect(), changed.disconnect())
   })
-  const go = (to: number) => el.scrollBy({ left: to * el.clientWidth * 0.8, behavior: 'smooth' })
+  const go = (to: number) => el?.scrollBy({ left: to * el.clientWidth * 0.8, behavior: 'smooth' })
 </script>
 
 <div class="rail">

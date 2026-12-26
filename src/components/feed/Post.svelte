@@ -53,8 +53,24 @@
 
   const media = $derived(!!a.mediaId && !a.challenge && !a.bingo && a.type !== 'post')
   const item = $derived({ id: String(a.mediaId), uuid: a.mediaUuid, type: a.mediaType, title: a.mediaTitle, author: a.mediaAuthor ?? '', coverUrl: a.coverUrl, year: a.mediaYear } as MediaItem)
-  // Progress in a series is written as the episodes seen: "S1E2, S1E3".
-  const episodes = $derived(a.type === 'progress' && a.mediaType === 'series' ? [...(a.text ?? '').matchAll(/\bS(\d+)E(\d+)\b/gi)].map((m) => ({ season: Number(m[1]), number: Number(m[2]) })) : [])
+  // Progress in a series is written as the episodes seen: "S1E2, S1E3". Deduplicate because a re-watched episode
+  // within the server's debounce window can appear twice in the note, which would otherwise fail Svelte's keyed #each.
+  const episodes = $derived.by(() => {
+    if (a.type !== 'progress' || a.mediaType !== 'series') return []
+    const out: { season: number; number: number }[] = []
+    const seen = new Set<string>()
+    for (const m of (a.text ?? '').matchAll(/\bS(\d+)E(\d+)\b/gi)) {
+      const season = Number(m[1])
+      const number = Number(m[2])
+      const key = `${season}-${number}`
+      if (!Number.isFinite(season) || !Number.isFinite(number) || number <= 0 || seen.has(key)) continue
+      seen.add(key)
+      out.push({ season, number })
+    }
+    return out
+  })
+  const meta = $derived(TYPE_META[a.mediaType] ?? TYPE_META.book)
+  const mentions = $derived(a.mentions?.length ? [...new Map(a.mentions.map((m) => [m.id, m])).values()] : [])
   const text = $derived(episodes.length && !(a.text ?? '').replace(/\bS\d+E\d+\b/gi, '').replace(/[,;\s·]+/g, '') ? '' : (a.text ?? '').trim())
   const pct = $derived(a.type !== 'progress' ? 0 : (a.progressPct ?? (a.page && a.totalPages ? Math.min(100, Math.round((a.page / a.totalPages) * 100)) : 0)))
   const by = $derived(a.official ? '/official' : userPath(a.user.handle || a.user.uuid || ''))
@@ -77,11 +93,11 @@
 
 <article class:marked class:whole>
   {#if react}
-    <p class="row muted tiny react"><Avatar id={react.actorId} url={react.actorAvatarUrl} name={react.actorName} size={17} /><a class="strong" href={userPath(react.actorHandle || react.actorUuid || '')}>{react.actorName}</a>{t(REACTED[react.type])}</p>
+    <p class="row muted tiny react"><Avatar id={react.actorId} url={react.actorAvatarUrl} name={react.actorName} size={17} /><a class="strong" href={userPath(react.actorHandle || react.actorUuid || '')}>{react.actorName}</a>{t(REACTED[react.type] ?? react.type)}</p>
   {/if}
   <header class="row">
     <a href={by} aria-label={a.user.name}>{#if a.official}<span class="us"><Logo size={20} /></span>{:else}<Avatar id={a.userId} url={a.user.avatarUrl} name={a.user.name} size={38} />{/if}</a>
-    <p class="grow"><a class="strong" href={by}>{a.official ? 'SomeShelf' : a.user.name}</a> {#if a.official}<span class="accent ok"><Icon name="official" size={15} /></span>{:else}<Badges role={a.user.role} horizon={a.user.horizon} />{/if} <span class="muted">{t(VERB[a.type])}</span><br /><a class="muted tiny" href={at}>{a.timeAgo}</a></p>
+    <p class="grow"><a class="strong" href={by}>{a.official ? 'SomeShelf' : a.user.name}</a> {#if a.official}<span class="accent ok"><Icon name="official" size={15} /></span>{:else}<Badges role={a.user.role} horizon={a.user.horizon} />{/if} <span class="muted">{t(VERB[a.type] ?? a.type)}</span><br /><a class="muted tiny" href={at}>{a.timeAgo}</a></p>
     <Popover label={t('more')} icon="more" menu width={200} class="dots">
       {#snippet children()}
         <button onclick={share}><Icon name="share" size={17} />{t('share')}</button>
@@ -106,7 +122,7 @@
       <a class="c" href={mediaPath(item)}><Cover url={a.coverUrl} title={a.mediaTitle} author={a.mediaAuthor} /></a>
       <div class="col grow">
         <a class="strong title clamp2" href={mediaPath(item)}>{a.mediaTitle}</a>
-        <p class="muted small cut"><Icon name={TYPE_META[a.mediaType].icon} size={13} /> {#if a.mediaAuthor}{#if a.makerUuid}<a href="/p/{a.makerUuid}">{a.mediaAuthor}</a>{:else}{a.mediaAuthor}{/if}{/if}{a.mediaYear ? ` · ${a.mediaYear}` : ''}</p>
+        <p class="muted small cut"><Icon name={meta.icon} size={13} /> {#if a.mediaAuthor}{#if a.makerUuid}<a href="/p/{a.makerUuid}">{a.mediaAuthor}</a>{:else}{a.mediaAuthor}{/if}{/if}{a.mediaYear ? ` · ${a.mediaYear}` : ''}</p>
         {#if a.rating && !text}<Stars value={a.rating} size={17} />{/if}
         {#if pct || a.page}
           <div class="row between tiny"><span>{a.page ? t('pageN', { page: a.page }) + (a.totalPages ? ` / ${a.totalPages}` : '') : ''}</span><span class="strong nums">{pct}%</span></div>
@@ -125,7 +141,7 @@
       <span class="grow"><span class="strong title">{b.title}</span><span class="muted small">{t('bingoSquares', { n: b.done, total: b.total })}</span><span class="small accent strong">{t('bingoLines', { count: b.lines })}</span></span>
     </a>
   {/if}
-  {#if a.mentions?.length && !editing}<div class="card col about">{#each a.mentions as m (m.id)}<MentionCard {m} />{/each}</div>{/if}
+  {#if mentions.length && !editing}<div class="card col about">{#each mentions as m (m.id)}<MentionCard {m} />{/each}</div>{/if}
 
   <footer class="row">
     <LikeButton post={a.postId} />

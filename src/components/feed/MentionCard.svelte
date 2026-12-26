@@ -10,11 +10,12 @@
   // A work someone's post is about.
   let { m }: { m: PostMention } = $props()
   const item = $derived({ ...m, id: String(m.id), author: m.author ?? '' } as MediaItem)
+  const meta = $derived(TYPE_META[m.type] ?? TYPE_META.book)
 </script>
 
 <div class="row one">
   <a class="c" href={mediaPath(item)}><Cover url={m.coverUrl} title={m.title} author={m.author} /></a>
-  <div class="grow"><a class="strong small clamp2" href={mediaPath(item)}>{m.title}</a><p class="muted tiny cut"><Icon name={TYPE_META[m.type].icon} size={12} /> {#if m.author}{#if m.makerUuid}<a href="/p/{m.makerUuid}">{m.author}</a>{:else}{m.author}{/if} · {/if}{m.year || t(TYPE_META[m.type].labelKey)}</p></div>
+  <div class="grow"><a class="strong small clamp2" href={mediaPath(item)}>{m.title}</a><p class="muted tiny cut"><Icon name={meta.icon} size={12} /> {#if m.author}{#if m.makerUuid}<a href="/p/{m.makerUuid}">{m.author}</a>{:else}{m.author}{/if} · {/if}{m.year || t(meta.labelKey)}</p></div>
   <Shelve {item} />
 </div>
 

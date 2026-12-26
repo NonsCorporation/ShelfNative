@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { i18n, t } from '@/state/i18n.svelte'
   import { auth } from '@/state/auth.svelte'
   import { recommendationService, type WalrusForYouItem, type WalrusKnob, type WalrusPreset } from '@/services/recommendationService'
@@ -24,20 +25,33 @@
   let tuning = $state(false)
   let why = $state.raw<WalrusForYouItem | null>(null)
 
+  let seq = 0
+  let timer: ReturnType<typeof setTimeout>
+  const uniq = <T, K>(list: T[], by: (x: T) => K) => [...new Map(list.map((x) => [by(x), x])).values()]
+
   async function load() {
-    const r = await recommendationService.getForYou({ limit: 16, type, preset: preset || undefined, knobs: Object.keys(set).length ? $state.snapshot(set) : undefined, locale: i18n.language }).catch(() => null)
+    const id = ++seq
+    const snap = $state.snapshot(set)
+    const r = await recommendationService.getForYou({ limit: 16, type, preset: preset || undefined, knobs: Object.keys(snap).length ? snap : undefined, locale: i18n.language }).catch(() => null)
+    if (id !== seq) return
     if (!r) return void (on = false)
     on = r.enabled
     rec = r.rec_id ?? ''
-    items = r.items
-    if (r.knobs?.length) knobs = r.knobs
-    if (r.presets?.length) presets = r.presets
+    items = uniq(r.items, (x) => x.media.id)
+    if (r.knobs?.length) knobs = uniq(r.knobs, (k) => k.id)
+    if (r.presets?.length) presets = uniq(r.presets, (p) => p.id)
     if (r.applied_knobs && !Object.keys(set).length) set = r.applied_knobs
   }
   $effect(() => {
-    if (auth.user?.id) void load()
+    const uid = auth.user?.id
+    void i18n.language
+    if (!uid) return
+    untrack(() => void load())
+    return () => {
+      seq++
+      clearTimeout(timer)
+    }
   })
-  let timer: ReturnType<typeof setTimeout>
   const tuned = () => (clearTimeout(timer), (timer = setTimeout(load, 220)))
   const name = (id: string) => id.replaceAll('_', ' ').replace(/^\w/, (c) => c.toUpperCase())
 </script>

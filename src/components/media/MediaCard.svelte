@@ -22,6 +22,7 @@
     below?: Snippet
   } = $props()
   const picking = $derived(selected !== undefined)
+  const meta = $derived(TYPE_META[item.type] ?? TYPE_META.book)
 </script>
 
 <a class="card-link" class:selected href={mediaPath({ ...item, id: String(item.id) })} onclick={(e) => { if (picking) { e.preventDefault(); onselect?.() } }}>
@@ -31,7 +32,7 @@
     <span class="marks">
       {#if item.private}<i><Icon name="eyeOff" size={12} /></i>{/if}
       {#if item.favorite}<i class="heart"><Icon name="heart" size={12} filled /></i>{/if}
-      {#if typed}<i title={t(TYPE_META[item.type].labelKey)}><Icon name={TYPE_META[item.type].icon} size={12} /></i>{/if}
+      {#if typed}<i title={t(meta.labelKey)}><Icon name={meta.icon} size={12} /></i>{/if}
     </span>
     {#if progress?.pct}<span class="progress"><i style:width="{progress.pct}%"></i></span>{/if}
     {#if picking}<span class="pick" class:on={selected}>{#if selected}<Icon name="check" size={15} />{/if}</span>{/if}

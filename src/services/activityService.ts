@@ -461,8 +461,7 @@ export async function getUserActivity(
 /** The "For you" feed: recent activity from everyone the viewer may see — their
  *  friends plus anyone whose activity is public (the server drops the viewer and
  *  anyone whose activity setting hides it). `page` is zero-based. */
-export async function getForYouActivity(me: FeedSelf, page = 0, perPage = 20, order: FeedSort = 'relevance'): Promise<ActivityPage> {
-  const friends = await getFriendUsers(me)
+export async function getForYouActivity(_me: FeedSelf, page = 0, perPage = 20, order: FeedSort = 'relevance'): Promise<ActivityPage> {
   const params = new URLSearchParams({
     limit: String(perPage),
     offset: String(page * perPage),
@@ -485,7 +484,7 @@ export async function getForYouActivity(me: FeedSelf, page = 0, perPage = 20, or
           role: e.author?.role || e.user_role || undefined,
           horizon: isHorizon(e.author?.horizon),
         }
-    return toActivity(e, user, friends)
+    return toActivity(e, user)
   })
   return { items, total: body.total ?? items.length }
 }

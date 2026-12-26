@@ -10,7 +10,9 @@
   // What the most people have on a shelf, and how many are at it now.
   let { spotlights, more }: { spotlights: Spotlights; more?: string } = $props()
   let tab = $state<'all' | MediaType>('all')
-  const items = $derived((tab === 'all' ? [...spotlights.book, ...spotlights.movie, ...spotlights.series].sort((a, b) => b.popularity - a.popularity) : spotlights[tab]).slice(0, 10))
+  const items = $derived(
+    [...new Map((tab === 'all' ? [...spotlights.book, ...spotlights.movie, ...spotlights.series].sort((a, b) => b.popularity - a.popularity) : spotlights[tab]).map((it) => [it.id, it])).values()].slice(0, 10),
+  )
 </script>
 
 <Block title={t('popularNow')} icon="fire" {more}>

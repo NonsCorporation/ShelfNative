@@ -57,6 +57,7 @@
   let trending = $state.raw<CatalogItem[]>([])
   let found = $state.raw<{ popular: Spotlights; releases: CatalogItem[]; lists: CuratedListDiscoverEntry[] } | null>(null)
 
+  const uniq = <T, K>(list: T[], by: (x: T) => K) => [...new Map(list.map((x) => [by(x), x])).values()]
   const countOf = (p: Activity[]) => getCommentCounts(p.map((a) => a.postId)).then((c) => (counts = { ...counts, ...c }), () => {})
   $effect(() => {
     void again
@@ -75,12 +76,12 @@
   $effect(() => {
     if (!auth.user) return
     void challengeService.listChallenges().then((all) => (goal = all.find((c) => isYearlyReadingGoal(c, new Date().getFullYear())) ?? null), () => {})
-    void discoverService.trending().then((i) => (trending = i.slice(0, 5)))
+    void discoverService.trending().then((i) => (trending = uniq(i, (x) => x.id).slice(0, 5)))
     if (focus) void getPost(focus).then((p) => { if (p) { pinned = p; void countOf([p]) } })
   })
   $effect(() => {
     if (!prefs.feedBlocks.discover || !auth.user) return
-    void Promise.all([discoverService.spotlights(), discoverService.newReleases(), listService.discoverLists(8).catch(() => [])]).then(([popular, releases, lists]) => (found = { popular, releases: releases.slice(0, 12), lists }))
+    void Promise.all([discoverService.spotlights(), discoverService.newReleases(), listService.discoverLists(8).catch(() => [])]).then(([popular, releases, lists]) => (found = { popular, releases: uniq(releases, (x) => x.id).slice(0, 12), lists: uniq(lists, (x) => x.id) }))
   })
 
   const reading = $derived(mine.items.filter((i) => i.status === 'active').sort((a, b) => (b.lastActivityAt ?? '').localeCompare(a.lastActivityAt ?? '')))
@@ -98,7 +99,7 @@
     if (seedId) void recommendationService.getRecommendations(seedId, { locale: i18n.language }).then((r) => {
       const pool = r.system.length ? r.system : r.ai
       const fresh = pool.filter((x) => !own(x.media.id))
-      like = (fresh.length >= 3 ? fresh : pool).slice(0, 6)
+      like = uniq(fresh.length >= 3 ? fresh : pool, (x) => x.media.id).slice(0, 6)
     }, () => {})
   })
 
@@ -128,12 +129,18 @@
         }
       }
     }
-    if (pinned && !posts?.some((p) => p.postId === pinned!.postId)) out.push({ key: 'pinned', post: pinned })
+    const seen = new Set<string>()
+    if (pinned && !posts?.some((p) => p.postId === pinned!.postId)) {
+      seen.add('pinned')
+      out.push({ key: 'pinned', post: pinned })
+    }
     const today = new Date().setHours(0, 0, 0, 0)
     let last = ''
     ;(posts ?? []).forEach((post, i) => {
+      if (seen.has(post.id)) return
+      seen.add(post.id)
       const day = prefs.feedOrder === 'relevance' ? '' : post.at * 1000 >= today ? 'groupToday' : post.at * 1000 >= today - 6 * 864e5 ? 'groupThisWeek' : 'groupEarlier'
-      if (day !== last) out.push({ key: day, day: (last = day) })
+      if (day !== last) out.push({ key: `d-${i}-${day}`, day: (last = day) })
       out.push({ key: post.id, post })
       if (i % 4 === 1 && blocks.length) { const block = blocks.shift(); out.push({ key: block!, block }) }
     })
@@ -178,21 +185,24 @@
         {#if !posts.length}<p class="muted center">{t(tab === 'friends' ? 'noResults' : 'feedForYouEmpty')}</p>{/if}
         <div>
           {#each rows as r (r.key)}
-            {#if r.day}<p class="label day">{t(r.day)}</p>
-            {:else if r.post}
-              {@const marked = !!focus && (r.post.postUuid === focus || String(r.post.postId) === focus)}
-              <div {@attach reveal(marked)}><Post post={r.post} {marked} count={counts[r.post.postId] ?? 0} oncount={(n) => (counts[r.post!.postId] = n)} ongone={drop(r.post)} /></div>
-            {:else}
-              <div class="block">
-                {#if r.block === 'foryou'}<ForYou />
-                {:else if r.block === 'popular' && found}<Popular spotlights={found.popular} more="/discover" />
-                {:else if r.block === 'releases' && found}<Block title={t('newReleases')} icon="sparkles" more="/discover"><Rail size={138}>{#each found.releases as i (i.id)}<Poster item={i} typed />{/each}</Rail></Block>
-                {:else if r.block === 'lists' && found}<Block title={t('curatedLists')} icon="list" more="/discover?tab=lists"><Rail size={214}>{#each found.lists as l (l.id)}<ListCard list={l} />{/each}</Rail></Block>
-                {:else if r.block === 'friends'}
-                  <Block title={t('lovedByFriends')} icon="heart"><Rail size={138}>{#each loved as p (p.a.mediaId)}<a href={mediaPath({ type: p.a.mediaType, uuid: p.a.mediaUuid, id: String(p.a.mediaId) })}><Cover url={p.a.coverUrl} title={p.a.mediaTitle} author={p.a.mediaAuthor} /><span class="strong small clamp2 lt">{p.a.mediaTitle}</span><span class="muted tiny clamp2"><span class="gold">★ {(p.a.rating! / 2).toFixed(1)}</span> {t('lovedBy', { names: p.who.map((w) => w.name).slice(0, 2).join(', ') + (p.who.length > 2 ? ` +${p.who.length - 2}` : '') })}</span></a>{/each}</Rail></Block>
-                {/if}
-              </div>
-            {/if}
+            <svelte:boundary onerror={(e) => console.error('Feed row failed:', e)}>
+              {#if r.day}<p class="label day">{t(r.day)}</p>
+              {:else if r.post}
+                {@const marked = !!focus && (r.post.postUuid === focus || String(r.post.postId) === focus)}
+                <div {@attach reveal(marked)}><Post post={r.post} {marked} count={counts[r.post.postId] ?? 0} oncount={(n) => (counts[r.post!.postId] = n)} ongone={drop(r.post)} /></div>
+              {:else}
+                <div class="block">
+                  {#if r.block === 'foryou'}<ForYou />
+                  {:else if r.block === 'popular' && found}<Popular spotlights={found.popular} more="/discover" />
+                  {:else if r.block === 'releases' && found}<Block title={t('newReleases')} icon="sparkles" more="/discover"><Rail size={138}>{#each found.releases as i (i.id)}<Poster item={i} typed />{/each}</Rail></Block>
+                  {:else if r.block === 'lists' && found}<Block title={t('curatedLists')} icon="list" more="/discover?tab=lists"><Rail size={214}>{#each found.lists as l (l.id)}<ListCard list={l} />{/each}</Rail></Block>
+                  {:else if r.block === 'friends'}
+                    <Block title={t('lovedByFriends')} icon="heart"><Rail size={138}>{#each loved as p (p.a.mediaId)}<a href={mediaPath({ type: p.a.mediaType, uuid: p.a.mediaUuid, id: String(p.a.mediaId) })}><Cover url={p.a.coverUrl} title={p.a.mediaTitle} author={p.a.mediaAuthor} /><span class="strong small clamp2 lt">{p.a.mediaTitle}</span><span class="muted tiny clamp2"><span class="gold">★ {(p.a.rating! / 2).toFixed(1)}</span> {t('lovedBy', { names: p.who.map((w) => w.name).slice(0, 2).join(', ') + (p.who.length > 2 ? ` +${p.who.length - 2}` : '') })}</span></a>{/each}</Rail></Block>
+                  {/if}
+                </div>
+              {/if}
+              {#snippet failed()}{/snippet}
+            </svelte:boundary>
           {/each}
         </div>
         <Pages {page} pages={Math.ceil(total / PER)} onpick={(p) => { at.set({ page: p > 1 ? p : null }); scroller()?.scrollTo({ top: 0 }) }} />

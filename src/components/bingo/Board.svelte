@@ -18,17 +18,18 @@
   const centre = $derived(free ? centerIndex(rows, cols) : null)
   // A board too large to look at square by square: a picture of it.
   const huge = $derived(rows * cols > (mini ? 144 : 2500))
-  const tile = (c: BingoCell) => `linear-gradient(135deg, hsl(${hashHue(c.title)} 52% 40%), hsl(${(hashHue(c.title) + 32) % 360} 55% 27%))`
+  const tile = (c: BingoCell) => `linear-gradient(135deg, hsl(${hashHue(c.title ?? '')} 52% 40%), hsl(${(hashHue(c.title ?? '') + 32) % 360} 55% 27%))`
   const mosaic = (el: HTMLCanvasElement) => {
     const s = Math.max(2, Math.floor(480 / Math.max(rows, cols)))
     el.width = cols * s
     el.height = rows * s
-    const x = el.getContext('2d')!
+    const x = el.getContext('2d')
+    if (!x) return
     const css = getComputedStyle(el)
     for (let i = 0; i < rows * cols; i++) {
       const c = prompt ? answers?.[i] : cells[i]
       x.globalAlpha = mask?.[i] ? 1 : c ? 0.35 : 0.1
-      x.fillStyle = mask?.[i] ? css.getPropertyValue('--accent') : c ? `hsl(${hashHue(c.title)} 50% 45%)` : css.getPropertyValue('--muted')
+      x.fillStyle = mask?.[i] ? css.getPropertyValue('--accent') : c ? `hsl(${hashHue(c.title ?? '')} 50% 45%)` : css.getPropertyValue('--muted')
       x.fillRect((i % cols) * s, Math.floor(i / cols) * s, s - 1, s - 1)
     }
   }
