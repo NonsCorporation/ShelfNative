@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.0.1 — 2026-12-27
+
+### Fixed
+
+- Fixed the "For you" feed getting stuck loading when a post had duplicate episode tags or list keys.
+- Avoided redundant network requests when opening and tuning the "For you" feed.
+
 ## 1.0.0 — 2026-12-26
 
 ### New
