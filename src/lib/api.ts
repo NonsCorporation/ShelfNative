@@ -1,31 +1,35 @@
-import { invoke } from '@tauri-apps/api/core';
+import { request } from '@/lib/native'
 
-// Every request goes through Rust (src-tauri/src/lib.rs), which owns the
-// session cookie jar and renews an expired access token on a 401.
+// Requests to the library server. They are made by the Rust side (src-tauri/src/api.rs), which holds the session, renews
+// it, and answers from memory when there is no connection; here they look like `fetch`, so the services read as usual.
 
-export interface ApiResult<T = unknown> {
-  status: number;
-  ok: boolean;
-  body: T;
-}
+/** Links the app shares point at the web version. */
+export const SITE_URL = 'https://someshelf.com'
 
-// Called when a request is still 401 after Rust's refresh-and-retry: the
-// session is gone for good, so the app should fall back to the sign-in screen.
-let onSessionExpired: (() => void) | null = null;
+let onSessionExpired: (() => void) | null = null
+/** Called when the session is over for good. */
 export function setOnSessionExpired(handler: (() => void) | null): void {
-  onSessionExpired = handler;
+  onSessionExpired = handler
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<ApiResult<T>> {
-  const res = await invoke<{ status: number; body: T }>('api', { method, path, body: body ?? null });
-  // /api/auth/* answers 401 for a wrong password; that's not an expired session.
-  if (res.status === 401 && !path.startsWith('/api/auth/')) onSessionExpired?.();
-  return { status: res.status, ok: res.status >= 200 && res.status < 300, body: res.body };
+/** A request with the signed-in person's session. */
+export async function authedFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const { response, expired } = await request(input, init)
+  if (expired) onSessionExpired?.()
+  return response
 }
 
-export const api = {
-  get: <T = unknown>(path: string) => call<T>('GET', path),
-  post: <T = unknown>(path: string, body?: unknown) => call<T>('POST', path, body),
-  put: <T = unknown>(path: string, body?: unknown) => call<T>('PUT', path, body),
-  del: <T = unknown>(path: string) => call<T>('DELETE', path),
-};
+/** Signing in and up: a 401 there means a wrong password, not a session that ran out. */
+export const authApi = async (path: string, init: RequestInit = {}): Promise<Response> => (await request(path, init)).response
+
+/** Have the server keep a copy of a cover found elsewhere (librarians). */
+export async function downloadCoverToB2(coverUrl: string): Promise<string> {
+  const res = await authedFetch('/api/upload/library-cover', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: coverUrl }),
+  })
+  const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string }
+  if (!res.ok || !data.url) throw new Error(data.error ?? 'Failed to download cover')
+  return data.url
+}

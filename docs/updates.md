@@ -13,7 +13,7 @@ learn about new versions.
   signature is missing) and publishes. If a build fails, nothing is published.
 - `.github/workflows/ci.yml` type-checks, tests and builds on every push to main and pull request.
 - `.github/workflows/play.yml` builds the bundle for Google Play.
-- `src-tauri/src/updater.rs` and `src/lib/updates/` (the banner, and Profile → Updates) are the in-app side.
+- `src-tauri/src/updater.rs` and `src/state/updates.svelte.ts` (the banner, and Settings → Updates) are the in-app side.
 
 ## How an app updates
 

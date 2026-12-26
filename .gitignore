@@ -1,15 +1,14 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+*.tsbuildinfo
+.env*.local
 .DS_Store
-node_modules
-/build
-/.svelte-kit
-/package
-.env
+*.jks
+*.key
+*.pem
+keystore.properties
+*.keystore
 .env.*
 !.env.example
-vite.config.js.timestamp-*
-vite.config.ts.timestamp-*
-# Signing keys never belong here (docs/updates.md)
-*.jks
-*.keystore
-*.key
-keystore.properties

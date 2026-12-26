@@ -5,50 +5,39 @@
   "identifier": "com.someshelf",
   "build": {
     "beforeDevCommand": "npm run dev",
-    "devUrl": "http://localhost:1420",
+    "devUrl": "http://127.0.0.1:1420",
     "beforeBuildCommand": "npm run build",
-    "frontendDist": "../build"
+    "frontendDist": "../dist"
   },
   "app": {
-    "windows": [
-      {
-        "title": "SomeShelf",
-        "width": 800,
-        "height": 600
-      }
-    ],
+    "windows": [{ "title": "SomeShelf", "width": 1180, "height": 800, "minWidth": 380, "minHeight": 480 }],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost shelfimg: http://shelfimg.localhost; img-src 'self' data: blob: shelfimg: http://shelfimg.localhost; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'; object-src 'none'; frame-src 'none'",
+      "dangerousDisableAssetCspModification": ["style-src"]
     }
   },
   "bundle": {
     "active": true,
     "targets": "all",
     "createUpdaterArtifacts": true,
-    "icon": [
-      "icons/32x32.png",
-      "icons/128x128.png",
-      "icons/128x128@2x.png",
-      "icons/icon.icns",
-      "icons/icon.ico"
-    ]
+    "category": "Entertainment",
+    "shortDescription": "Track the books, films and series you love",
+    "android": { "minSdkVersion": 26 },
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
   },
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMxQTNDQjIyMjAxRjEyRjUKUldUMUVoOGdJc3VqTVJXUHA0aDlkM2VaYmg5ZzREZmRSYkZoNkREVE5vcXQ3R0tsL2VyMHJPaXgK",
-      "endpoints": ["https://github.com/NonsCorporation/ShelfNative/releases/latest/download/latest.json"],
-      "windows": { "installMode": "passive" }
+      "endpoints": [
+        "https://github.com/NonsCorporation/ShelfNative/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     },
     "deep-link": {
-      "mobile": [
-        {
-          "scheme": [
-            "someshelf"
-          ],
-          "host": "auth",
-          "appLink": false
-        }
-      ]
+      "mobile": [{ "scheme": ["https"], "host": "someshelf.com" }, { "scheme": ["someshelf"] }],
+      "desktop": { "schemes": ["someshelf"] }
     }
   }
 }
