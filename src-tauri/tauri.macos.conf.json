@@ -1,0 +1,7 @@
+{
+  "app": {
+    "windows": [
+      { "title": "SomeShelf", "width": 1180, "height": 800, "minWidth": 380, "minHeight": 480, "titleBarStyle": "Overlay", "hiddenTitle": true }
+    ]
+  }
+}

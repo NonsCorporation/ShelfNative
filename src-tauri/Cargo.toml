@@ -1,44 +1,50 @@
 [package]
-name = "shelf"
+name = "someshelf"
 version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
-edition = "2024"
-
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+description = "SomeShelf - track the books, films and series you love"
+edition = "2021"
 
 [lib]
-# The `_lib` suffix may seem redundant but it is necessary
-# to make the lib name unique and wouldn't conflict with the bin name.
-# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
-name = "shelf_lib"
+name = "someshelf_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+base64 = "0.22"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["http2", "gzip", "json", "rustls-tls"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri-plugin-deep-link = "2"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "cookies"] }
-cookie_store = { version = "0.22", features = ["serde_json"] }
 sha2 = "0.10"
-base64 = "0.22"
-rand = "0.9"
+tauri = { version = "2", features = [] }
+tauri-plugin-deep-link = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
-tauri-plugin-google-signin = { version = "0.1.0", path = "plugins/google-signin" }
+tokio = { version = "1", features = ["time", "sync", "rt", "macros"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
 
-# Phones update through their own installer (src/updater.rs); only computers replace themselves.
+# The phone's side of signing in with Google (src/google_phone.rs).
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+rand = "0.9"
+tauri-plugin-google-signin = { path = "plugins/google-signin" }
+
+# Not on phones: there the session is kept in the app's private storage, and the system owns the window.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+tauri-plugin-window-state = "2"
+# Phones update through their own installer (src/updater.rs).
 tauri-plugin-updater = "2"
 
-
-# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+# Small, fast release binaries.
 [profile.release]
-codegen-units = 1
+opt-level = "s"
 lto = true
-opt-level = 3
+codegen-units = 1
 panic = "abort"
 strip = true
