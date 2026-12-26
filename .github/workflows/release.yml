@@ -162,7 +162,7 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = macOS ]; then
-            app=(src-tauri/target/universal-apple-darwin/release/bundle/macos/SomeShelf.app/Contents/MacOS/shelf)
+            app=(src-tauri/target/universal-apple-darwin/release/bundle/macos/SomeShelf.app/Contents/MacOS/someshelf)
           else
             # The runner has no FUSE to mount the AppImage with.
             export APPIMAGE_EXTRACT_AND_RUN=1
