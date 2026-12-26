@@ -1,6 +1,6 @@
 [package]
 name = "someshelf"
-version = "1.0.0"
+version = "1.0.1"
 description = "SomeShelf - track the books, films and series you love"
 edition = "2021"
 
