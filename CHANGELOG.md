@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.0 — 2026-12-26
+
 ### New
 
 - The first release of SomeShelf as an app, for Windows, macOS, Linux and Android.
