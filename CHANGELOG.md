@@ -4,4 +4,10 @@
 
 ### New
 
-- SomeShelf tells you when a new version is out, and updates itself from there.
+- The first release of SomeShelf as an app, for Windows, macOS, Linux and Android.
+- Your library, ratings and reviews, lists, collections, series, challenges and bingo.
+- Write posts, chat with friends and get notifications.
+- Import and export your library, and scan barcodes.
+- Works offline: what was loaded stays, and changes are sent later.
+- Sign in with email or Google, and delete your account from the settings.
+- Tells you when a new version is out.
