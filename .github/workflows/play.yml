@@ -1,0 +1,92 @@
+# Builds the signed Android App Bundle for Google Play and keeps it with the run (Artifacts) to upload by hand.
+# See "Google Play" in docs/updates.md for how this build differs from the APK on GitHub.
+name: Play bundle
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-aab:
+    name: Build Android App Bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # No updates from outside the store, in the page and in Rust.
+      VITE_SHELF_STORE: play
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Android NDK and platform
+        run: |
+          SDKMANAGER=$(command -v sdkmanager || ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | tail -n 1)
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "ndk;27.3.13750724"
+          "$SDKMANAGER" --install "platforms;android-37.0" "build-tools;36.0.0" || echo "Leaving the platform to Gradle"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> $GITHUB_ENV
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> $GITHUB_ENV
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Write the signing config
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "::error::ANDROID_KEYSTORE_BASE64 is not set (docs/updates.md)."; exit 1; fi
+          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+            echo "storePassword=$KEYSTORE_PASS"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASS"
+          } > src-tauri/gen/android/keystore.properties
+
+      - name: Build the bundle
+        run: |
+          chmod +x src-tauri/gen/android/gradlew
+          npx tauri android build --aab --target aarch64
+
+      - name: Check it is signed and name it
+        run: |
+          AAB_IN=$(find src-tauri/gen/android/app/build/outputs/bundle -name "*release*.aab" | head -n 1)
+          echo "Found bundle: $AAB_IN"
+          jarsigner -verify "$AAB_IN" | grep -q "jar verified"
+          VERSION=$(node -p "require('./package.json').version")
+          cp "$AAB_IN" "SomeShelf-v${VERSION}-play.aab"
+          rm -f "$RUNNER_TEMP/release.jks" src-tauri/gen/android/keystore.properties
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SomeShelf-play-bundle
+          path: SomeShelf-v*-play.aab
+          if-no-files-found: error
+          retention-days: 90

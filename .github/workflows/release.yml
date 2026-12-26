@@ -1,0 +1,345 @@
+# Builds the signed apps for Windows, Linux, macOS and Android, and publishes them to GitHub Releases together with
+# `latest.json`, which the apps read to find updates.
+#
+# Each app is built by a job that can only read the repository. The last job gathers them, checks nothing is missing
+# (scripts/manifest.mjs) and publishes, so a failed build leaves no half release behind: fix it and re-run the failed jobs.
+#
+# See docs/updates.md for the secrets and the one-time setup. Google Play has a workflow of its own (play.yml).
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the release (only from main; off, it just builds, and the files stay with the run)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Check the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      publish: ${{ steps.tag.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Determine the release tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANTED: ${{ github.event_name == 'push' || inputs.publish }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag="v$version"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME but package.json says $tag."
+            exit 1
+          fi
+          # The apps compare the version in Cargo.toml with the one released.
+          cargo=$(sed -n '/^\[package\]/,/^\[lib\]/s/^version *= *"\(.*\)"/\1/p' src-tauri/Cargo.toml)
+          if [ "$cargo" != "$version" ]; then
+            echo "::error::src-tauri/Cargo.toml says $cargo but package.json says $version."
+            exit 1
+          fi
+          publish=$WANTED
+          if [ "$GITHUB_REF_TYPE" != tag ] && [ "$GITHUB_REF_NAME" != main ] && [ "$publish" = true ]; then
+            echo "::notice::Not on main: building without publishing."
+            publish=false
+          fi
+          if [ "$publish" = true ]; then
+            # Fails if this version has no notes in CHANGELOG.md.
+            node scripts/changelog.mjs notes "$tag" > /dev/null
+            if [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2> /dev/null)" = false ]; then
+              echo "::error::$tag is published already."
+              exit 1
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  desktop:
+    name: ${{ matrix.name }}
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            id: windows
+            runner: windows-latest
+            bundles: nsis,msi
+          # The oldest Ubuntu there is a runner for: a Linux app runs on systems as new as the one it was built on, or
+          # newer. Move to the next one when GitHub retires it.
+          - name: Linux (x64)
+            id: linux-x64
+            runner: ubuntu-22.04
+            bundles: appimage,deb,rpm
+          - name: Linux (arm64)
+            id: linux-arm64
+            runner: ubuntu-22.04-arm
+            bundles: appimage,deb,rpm
+          # One app for Apple silicon and Intel.
+          - name: macOS
+            id: macos
+            runner: macos-latest
+            bundles: app,dmg
+            target: universal-apple-darwin
+            rust-targets: aarch64-apple-darwin x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+        with:
+          targets: ${{ matrix.rust-targets }}
+
+      # The updater refuses a file that is not signed, and the build makes none without a key.
+      - name: Check the updater key is there
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set: the apps could not update to this release (docs/updates.md)."
+            exit 1
+          fi
+
+      - name: Build
+        shell: bash
+        env:
+          BUNDLES: ${{ matrix.bundles }}
+          TARGET: ${{ matrix.target }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ matrix.id == 'macos' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ matrix.id == 'macos' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_API_ISSUER: ${{ matrix.id == 'macos' && secrets.APPLE_API_ISSUER || '' }}
+          APPLE_API_KEY: ${{ matrix.id == 'macos' && secrets.APPLE_API_KEY || '' }}
+          APPLE_API_KEY_P8: ${{ matrix.id == 'macos' && secrets.APPLE_API_KEY_P8 || '' }}
+        run: |
+          # Packages of an earlier version, from the cache.
+          rm -rf src-tauri/target/release/bundle src-tauri/target/*/release/bundle
+          if [ "$RUNNER_OS" = macOS ]; then
+            if [ -n "$APPLE_CERTIFICATE" ]; then
+              for name in APPLE_CERTIFICATE_PASSWORD APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_P8; do
+                if [ -z "${!name}" ]; then echo "::error::APPLE_CERTIFICATE is set but $name is not (docs/updates.md)."; exit 1; fi
+              done
+              export APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY.p8"
+              (umask 077 && printf '%s\n' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY_PATH")
+              trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
+            else
+              # Tauri would take the empty ones for real. "-" signs without a certificate: Apple silicon runs nothing
+              # that is not signed at all, but people have to allow the app in System Settings the first time.
+              unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_ISSUER APPLE_API_KEY
+              export APPLE_SIGNING_IDENTITY=-
+              echo "::warning::No Apple certificate: the Mac app is not notarized, so macOS will warn about it (docs/updates.md)."
+            fi
+            unset APPLE_API_KEY_P8
+          fi
+          npx tauri build --ci --bundles "$BUNDLES" ${TARGET:+--target "$TARGET"}
+
+      # A library that is missing or too new only shows when the app starts.
+      - name: See that the app starts
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            app=(src-tauri/target/universal-apple-darwin/release/bundle/macos/SomeShelf.app/Contents/MacOS/shelf)
+          else
+            # The runner has no FUSE to mount the AppImage with.
+            export APPIMAGE_EXTRACT_AND_RUN=1
+            app=(dbus-run-session -- xvfb-run -a src-tauri/target/release/bundle/appimage/*.AppImage)
+          fi
+          "${app[@]}" > "$RUNNER_TEMP/app.log" 2>&1 &
+          pid=$!
+          sleep 20
+          cat "$RUNNER_TEMP/app.log"
+          if ! kill -0 "$pid" 2> /dev/null; then echo "::error::The app stopped right after starting."; exit 1; fi
+          kill "$pid"
+
+      - name: Gather the packages
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          mkdir out
+          # Only ours: the tools that make the AppImage are left there, and are AppImages too.
+          find src-tauri/target -path '*/release/bundle/*' -type f -name 'SomeShelf*' \( \
+            -name '*.exe' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.dmg' \
+            -o -name '*.app.tar.gz' -o -name '*.sig' \) -exec cp {} out/ \;
+          # The Mac update has no version in its name.
+          for ending in app.tar.gz app.tar.gz.sig; do
+            if [ -f "out/SomeShelf.$ending" ]; then mv "out/SomeShelf.$ending" "out/SomeShelf_${version}_universal.$ending"; fi
+          done
+          ls -l out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.id }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  android:
+    name: Android
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # The runner image already has the Android SDK (ANDROID_HOME); only the NDK and the platform are added.
+      - name: Install Android NDK and platform
+        run: |
+          SDKMANAGER=$(command -v sdkmanager || ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | tail -n 1)
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "ndk;27.3.13750724"
+          # Gradle downloads these itself if this sdkmanager does not know them (the licenses are accepted above).
+          "$SDKMANAGER" --install "platforms;android-37.0" "build-tools;36.0.0" || echo "Leaving the platform to Gradle"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> $GITHUB_ENV
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> $GITHUB_ENV
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      # The Gradle project signs the release build when keystore.properties exists
+      # (src-tauri/gen/android/app/build.gradle.kts); it is git-ignored, so write it here.
+      - name: Write the signing config
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "::error::ANDROID_KEYSTORE_BASE64 is not set (docs/updates.md)."; exit 1; fi
+          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+            echo "storePassword=$KEYSTORE_PASS"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASS"
+          } > src-tauri/gen/android/keystore.properties
+
+      - name: Build Android APK
+        run: |
+          # Committed from Windows, the wrapper may not be marked as a program.
+          chmod +x src-tauri/gen/android/gradlew
+          npx tauri android build --apk --target aarch64
+
+      - name: Check the APK is signed and name it
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          APK_IN=$(find src-tauri/gen/android/app/build/outputs/apk -name "*release*.apk" | head -n 1)
+          echo "Found APK: $APK_IN"
+          # Several build-tools versions are installed: use the newest.
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs "$APK_IN" | grep -E "Signer #1 certificate|Verifies" || true
+          "$APKSIGNER" verify "$APK_IN"
+          cp "$APK_IN" "SomeShelf-${TAG}-android-arm64.apk"
+          rm -f "$RUNNER_TEMP/release.jks" src-tauri/gen/android/keystore.properties
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: SomeShelf-*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: [prepare, desktop, android]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # the release
+      id-token: write # the attestations
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
+
+      # Fails if a platform's file or signature is missing.
+      - name: Write latest.json
+        run: node scripts/manifest.mjs "$TAG" assets
+
+      # Lets anyone check that a file was built here: gh attestation verify <file> --repo NonsCorporation/ShelfNative
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: assets/*
+
+      - name: Write the release page
+        env:
+          NOTARIZED: ${{ secrets.APPLE_CERTIFICATE != '' }}
+        run: |
+          {
+            node scripts/changelog.mjs notes "$TAG"
+            echo
+            echo '### Which file'
+            echo
+            echo '- **Windows:** `-setup.exe` (or `.msi`)'
+            echo '- **macOS** (Apple silicon and Intel): `.dmg`'
+            echo '- **Linux:** `.AppImage` for any distribution, `.deb` for Debian and Ubuntu, `.rpm` for Fedora and openSUSE'
+            echo '- **Android** (64-bit): `.apk`'
+            if [ "$NOTARIZED" != true ]; then
+              echo
+              echo 'The Mac app is not notarized by Apple yet. The first time, open it, close the warning, then press' \
+                '**Open Anyway** in System Settings → Privacy & Security.'
+            fi
+          } > notes.md
+
+      # A draft until every file is up: the apps look at the latest published release.
+      - name: Publish
+        run: |
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "SomeShelf $TAG" --notes-file notes.md
+          fi
+          gh release upload "$TAG" assets/* --clobber
+          gh release edit "$TAG" --notes-file notes.md --draft=false
