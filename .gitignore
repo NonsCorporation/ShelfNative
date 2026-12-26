@@ -8,3 +8,8 @@ node_modules
 !.env.example
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+# Signing keys never belong here (docs/updates.md)
+*.jks
+*.keystore
+*.key
+keystore.properties
