@@ -18,6 +18,8 @@
 //!    verifier that never left Rust.
 //!  Server side of both: auth_handler/native.go.
 
+mod updater;
+
 use std::{
     fs,
     path::PathBuf,
@@ -288,9 +290,22 @@ pub fn run() {
                 refreshes: AtomicU64::new(0),
                 pkce_verifier: StdMutex::new(None),
             });
+            // Only computers install updates themselves (updater.rs).
+            #[cfg(desktop)]
+            app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, google_native, google_start, google_finish, clear_session, config])
+        .invoke_handler(tauri::generate_handler![
+            api,
+            google_native,
+            google_start,
+            google_finish,
+            clear_session,
+            config,
+            updater::update_current_version,
+            updater::update_check,
+            updater::update_install
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

@@ -30,6 +30,10 @@ rand = "0.9"
 tauri-plugin-opener = "2"
 tauri-plugin-google-signin = { version = "0.1.0", path = "plugins/google-signin" }
 
+# Phones update through their own installer (src/updater.rs); only computers replace themselves.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"
+
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
