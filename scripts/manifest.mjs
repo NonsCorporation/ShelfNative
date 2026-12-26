@@ -22,7 +22,6 @@ export const DOWNLOADS = [
   { what: 'Linux AppImage (arm64)', file: /_aarch64\.AppImage$/ },
   { what: 'Linux .deb (arm64)', file: /_arm64\.deb$/ },
   { what: 'Linux .rpm (arm64)', file: /\.aarch64\.rpm$/ },
-  { what: 'Mac disk image', file: /_universal\.dmg$/ },
   { what: 'Android APK', file: /\.apk$/ },
 ];
 
@@ -36,8 +35,6 @@ export const UPDATES = [
   { file: /_aarch64\.AppImage$/, platforms: ['linux-aarch64-appimage', 'linux-aarch64'] },
   { file: /_arm64\.deb$/, platforms: ['linux-aarch64-deb'] },
   { file: /\.aarch64\.rpm$/, platforms: ['linux-aarch64-rpm'] },
-  // One app for both kinds of Mac.
-  { file: /_universal\.app\.tar\.gz$/, platforms: ['darwin-aarch64-app', 'darwin-aarch64', 'darwin-x86_64-app', 'darwin-x86_64'] },
 ];
 
 /** What is wrong with a release's list of files, in words; empty if it has everything once. */

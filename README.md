@@ -1,6 +1,6 @@
 # SomeShelf, the app
 
-[SomeShelf](https://someshelf.com) for Windows, macOS, Linux and Android: books, films and series on one shelf. Tauri 2, Rust and Svelte 5.
+[SomeShelf](https://someshelf.com) for Windows, Linux and Android: books, films and series on one shelf. Tauri 2, Rust and Svelte 5.
 
 What makes it an app and not the website in a window:
 
@@ -53,7 +53,7 @@ Xiaomi/MIUI: turn on **Developer options → Install via USB** (and *USB debuggi
 
 ```sh
 npm run release -- --dry-run   # what the next version would be
-npm run release                # publish it: Windows, macOS, Linux and Android, which then update themselves
+npm run release                # publish it: Windows, Linux and Android, which then update themselves
 ```
 
 See [docs/updates.md](docs/updates.md).

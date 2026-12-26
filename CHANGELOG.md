@@ -6,7 +6,7 @@
 
 ### New
 
-- The first release of SomeShelf as an app, for Windows, macOS, Linux and Android.
+- The first release of SomeShelf as an app, for Windows, Linux and Android.
 - Your library, ratings and reviews, lists, collections, series, challenges and bingo.
 - Write posts, chat with friends and get notifications.
 - Import and export your library, and scan barcodes.

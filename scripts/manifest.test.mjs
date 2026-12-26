@@ -12,9 +12,8 @@ const signed = [
   'SomeShelf_1.2.3_aarch64.AppImage',
   'SomeShelf_1.2.3_arm64.deb',
   'SomeShelf-1.2.3-1.aarch64.rpm',
-  'SomeShelf_1.2.3_universal.app.tar.gz',
 ];
-const files = [...signed, ...signed.map((n) => `${n}.sig`), 'SomeShelf_1.2.3_universal.dmg', 'SomeShelf-v1.2.3-android-arm64.apk'];
+const files = [...signed, ...signed.map((n) => `${n}.sig`), 'SomeShelf-v1.2.3-android-arm64.apk'];
 const made = () => manifest('v1.2.3', files, (n) => `signature of ${n}\n`, 'notes');
 
 test('a whole release has nothing missing', () => {
@@ -23,10 +22,9 @@ test('a whole release has nothing missing', () => {
 });
 
 test('a missing file or signature is named', () => {
-  assert.deepEqual(missing(files.filter((n) => !n.endsWith('.dmg'))), ['no Mac disk image']);
+  assert.deepEqual(missing(files.filter((n) => !n.endsWith('.msi'))), ['no Windows .msi']);
   assert.deepEqual(missing(files.filter((n) => !n.endsWith('.apk'))), ['no Android APK']);
   assert.deepEqual(missing(files.filter((n) => n !== 'SomeShelf_1.2.3_amd64.deb.sig')), ['no signature for SomeShelf_1.2.3_amd64.deb']);
-  assert.deepEqual(missing(files.filter((n) => !n.includes('app.tar.gz'))), ['no update for darwin-aarch64-app']);
 });
 
 test('two versions of a file are not a release', () => {
@@ -38,7 +36,6 @@ test('each app finds its own package', () => {
   const base = 'https://github.com/NonsCorporation/ShelfNative/releases/download/v1.2.3';
   assert.deepEqual(platforms['linux-x86_64-deb'], { signature: 'signature of SomeShelf_1.2.3_amd64.deb.sig', url: `${base}/SomeShelf_1.2.3_amd64.deb` });
   assert.equal(platforms['windows-x86_64-nsis'].url, `${base}/SomeShelf_1.2.3_x64-setup.exe`);
-  assert.equal(platforms['darwin-x86_64'].url, platforms['darwin-aarch64'].url);
   assert.equal(android.url, `${base}/SomeShelf-v1.2.3-android-arm64.apk`);
   // The updater rejects the whole file over one entry without a signature.
   for (const entry of Object.values(platforms)) assert.ok(entry.signature);

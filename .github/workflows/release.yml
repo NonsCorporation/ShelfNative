@@ -1,4 +1,4 @@
-# Builds the signed apps for Windows, Linux, macOS and Android, and publishes them to GitHub Releases together with
+# Builds the signed apps for Windows, Linux and Android, and publishes them to GitHub Releases together with
 # `latest.json`, which the apps read to find updates.
 #
 # Each app is built by a job that can only read the repository. The last job gathers them, checks nothing is missing
@@ -95,21 +95,12 @@ jobs:
             id: linux-arm64
             runner: ubuntu-22.04-arm
             bundles: appimage,deb,rpm
-          # One app for Apple silicon and Intel.
-          - name: macOS
-            id: macos
-            runner: macos-latest
-            bundles: app,dmg
-            target: universal-apple-darwin
-            rust-targets: aarch64-apple-darwin x86_64-apple-darwin
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - uses: ./.github/actions/setup
-        with:
-          targets: ${{ matrix.rust-targets }}
 
       # The updater refuses a file that is not signed, and the build makes none without a key.
       - name: Check the updater key is there
@@ -126,49 +117,21 @@ jobs:
         shell: bash
         env:
           BUNDLES: ${{ matrix.bundles }}
-          TARGET: ${{ matrix.target }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ matrix.id == 'macos' && secrets.APPLE_CERTIFICATE || '' }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ matrix.id == 'macos' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
-          APPLE_API_ISSUER: ${{ matrix.id == 'macos' && secrets.APPLE_API_ISSUER || '' }}
-          APPLE_API_KEY: ${{ matrix.id == 'macos' && secrets.APPLE_API_KEY || '' }}
-          APPLE_API_KEY_P8: ${{ matrix.id == 'macos' && secrets.APPLE_API_KEY_P8 || '' }}
         run: |
           # Packages of an earlier version, from the cache.
           rm -rf src-tauri/target/release/bundle src-tauri/target/*/release/bundle
-          if [ "$RUNNER_OS" = macOS ]; then
-            if [ -n "$APPLE_CERTIFICATE" ]; then
-              for name in APPLE_CERTIFICATE_PASSWORD APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_P8; do
-                if [ -z "${!name}" ]; then echo "::error::APPLE_CERTIFICATE is set but $name is not (docs/updates.md)."; exit 1; fi
-              done
-              export APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY.p8"
-              (umask 077 && printf '%s\n' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY_PATH")
-              trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
-            else
-              # Tauri would take the empty ones for real. "-" signs without a certificate: Apple silicon runs nothing
-              # that is not signed at all, but people have to allow the app in System Settings the first time.
-              unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_ISSUER APPLE_API_KEY
-              export APPLE_SIGNING_IDENTITY=-
-              echo "::warning::No Apple certificate: the Mac app is not notarized, so macOS will warn about it (docs/updates.md)."
-            fi
-            unset APPLE_API_KEY_P8
-          fi
-          npx tauri build --ci --bundles "$BUNDLES" ${TARGET:+--target "$TARGET"}
+          npx tauri build --ci --bundles "$BUNDLES"
 
       # A library that is missing or too new only shows when the app starts.
       - name: See that the app starts
-        if: runner.os != 'Windows'
+        if: runner.os == 'Linux'
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = macOS ]; then
-            app=(src-tauri/target/universal-apple-darwin/release/bundle/macos/SomeShelf.app/Contents/MacOS/someshelf)
-          else
-            # The runner has no FUSE to mount the AppImage with.
-            export APPIMAGE_EXTRACT_AND_RUN=1
-            app=(dbus-run-session -- xvfb-run -a src-tauri/target/release/bundle/appimage/*.AppImage)
-          fi
-          "${app[@]}" > "$RUNNER_TEMP/app.log" 2>&1 &
+          # The runner has no FUSE to mount the AppImage with.
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          dbus-run-session -- xvfb-run -a src-tauri/target/release/bundle/appimage/*.AppImage > "$RUNNER_TEMP/app.log" 2>&1 &
           pid=$!
           sleep 20
           cat "$RUNNER_TEMP/app.log"
@@ -178,16 +141,11 @@ jobs:
       - name: Gather the packages
         shell: bash
         run: |
-          version=$(node -p "require('./package.json').version")
           mkdir out
           # Only ours: the tools that make the AppImage are left there, and are AppImages too.
           find src-tauri/target -path '*/release/bundle/*' -type f -name 'SomeShelf*' \( \
-            -name '*.exe' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.dmg' \
-            -o -name '*.app.tar.gz' -o -name '*.sig' \) -exec cp {} out/ \;
-          # The Mac update has no version in its name.
-          for ending in app.tar.gz app.tar.gz.sig; do
-            if [ -f "out/SomeShelf.$ending" ]; then mv "out/SomeShelf.$ending" "out/SomeShelf_${version}_universal.$ending"; fi
-          done
+            -name '*.exe' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \
+            -o -name '*.sig' \) -exec cp {} out/ \;
           ls -l out
 
       - uses: actions/upload-artifact@v7
@@ -316,8 +274,6 @@ jobs:
           subject-path: assets/*
 
       - name: Write the release page
-        env:
-          NOTARIZED: ${{ secrets.APPLE_CERTIFICATE != '' }}
         run: |
           {
             node scripts/changelog.mjs notes "$TAG"
@@ -325,14 +281,8 @@ jobs:
             echo '### Which file'
             echo
             echo '- **Windows:** `-setup.exe` (or `.msi`)'
-            echo '- **macOS** (Apple silicon and Intel): `.dmg`'
             echo '- **Linux:** `.AppImage` for any distribution, `.deb` for Debian and Ubuntu, `.rpm` for Fedora and openSUSE'
             echo '- **Android** (64-bit): `.apk`'
-            if [ "$NOTARIZED" != true ]; then
-              echo
-              echo 'The Mac app is not notarized by Apple yet. The first time, open it, close the warning, then press' \
-                '**Open Anyway** in System Settings → Privacy & Security.'
-            fi
           } > notes.md
 
       # A draft until every file is up: the apps look at the latest published release.

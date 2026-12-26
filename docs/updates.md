@@ -1,7 +1,7 @@
 # Updates and releases
 
 `npm run release` puts out a new version through a pull request. Pushing its `v*.*.*` tag builds the signed apps for
-Windows, Linux, macOS and Android, publishes them as a GitHub Release and uploads a `latest.json` that the apps read to
+Windows, Linux and Android, publishes them as a GitHub Release and uploads a `latest.json` that the apps read to
 learn about new versions.
 
 - `scripts/release.mjs` (`npm run release`) bumps the version, moves the changelog's notes under it, opens the release
@@ -17,7 +17,7 @@ learn about new versions.
 
 ## How an app updates
 
-- **Windows, macOS and Linux**: `tauri-plugin-updater` reads `latest.json`, checks the signature against the public key
+- **Windows and Linux**: `tauri-plugin-updater` reads `latest.json`, checks the signature against the public key
   in `tauri.conf.json`, downloads the package, installs and restarts. On Linux it takes the kind the app came as; a copy
   packaged another way opens the release page instead.
 - **Android**: the app reads the same `latest.json` and opens the download of the APK named in its `android.url` in the
@@ -79,17 +79,6 @@ updates only from these keys: losing them means everybody has to reinstall by ha
 | `ANDROID_KEYSTORE_PASSWORD` | contents of `android-keystore-password.txt` |
 | `ANDROID_KEY_ALIAS` | `someshelf` |
 | `ANDROID_KEY_PASSWORD` | the same as the keystore password |
-
-Optional, to have Apple notarize the Mac app (needs a paid Apple Developer account). Without them it is built and
-released all the same, but macOS blocks it the first time until **Open Anyway** is pressed.
-
-| Secret | Value |
-|---|---|
-| `APPLE_CERTIFICATE` | the **Developer ID Application** certificate with its key, `.p12`, base64 |
-| `APPLE_CERTIFICATE_PASSWORD` | the password given when exporting it |
-| `APPLE_API_ISSUER` | the Issuer ID above the list of App Store Connect API keys |
-| `APPLE_API_KEY` | the key's ID |
-| `APPLE_API_KEY_P8` | the text of the key's file, `AuthKey_….p8` |
 
 ### Google sign-in in the released Android app
 
