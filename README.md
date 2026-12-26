@@ -26,6 +26,15 @@ fails with `INSTALL_FAILED_USER_RESTRICTED` if it is missed.
 
 `npm run sync:locales` re-copies the UI strings from `../someshelf-client`.
 
+## Releases and updates
+
+```sh
+npm run release -- --dry-run   # what the next version would be
+npm run release                # publish it: Windows, macOS, Linux and Android, which then update themselves
+```
+
+See [docs/updates.md](docs/updates.md).
+
 ## Google sign-in
 
 Two routes, tried in this order:
