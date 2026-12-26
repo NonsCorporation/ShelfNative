@@ -3,6 +3,7 @@
   import { auth } from '$lib/auth.svelte';
   import { t } from '$lib/i18n.svelte';
   import Avatar from '$lib/Avatar.svelte';
+  import UpdateSection from '$lib/updates/UpdateSection.svelte';
 
   let confirming = $state(false);
   let unread = $state(0);
@@ -49,6 +50,8 @@
       </a>
     {/each}
   </nav>
+
+  <UpdateSection />
 
   <section>
     {#if confirming}

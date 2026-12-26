@@ -4,6 +4,7 @@
   import { auth } from '$lib/auth.svelte';
   import Login from '$lib/Login.svelte';
   import TabBar from '$lib/TabBar.svelte';
+  import UpdateBanner from '$lib/updates/UpdateBanner.svelte';
 
   let { children } = $props();
 
@@ -20,6 +21,7 @@
 {:else}
   <Login />
 {/if}
+<UpdateBanner />
 
 <style>
   main {
